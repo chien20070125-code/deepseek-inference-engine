@@ -48,6 +48,8 @@ flowchart LR
 
 ## Build
 
+Or take the compiled program from [Releases](../../releases). Then CUDA 13.5 is needed on one PC only, for the two DLLs named above.
+
 ```
 cargo build --release -p ds-cli
 ```
@@ -122,7 +124,8 @@ Writing, tokens a second. Averages of 16 to 24 replies of 300 tokens each, sampl
 | English | 167 tok/s | 121 tok/s |
 | code | 221 tok/s | 156 tok/s |
 
-Without any option that changes answers, an earlier version wrote 116 tok/s, and 74 tok/s for each of two (greedy, mixed prompts).
+With the commands of this page, which use no option that changes answers, it writes (4 to 8 replies each): Chinese 134 tok/s, English 121 tok/s,
+code 144 tok/s; for each of two at once 111, 89 and 107 tok/s.
 
 Reading a prompt (prefill), with the same options, ordinary text that was never read before. Averages of 3 to 5 runs:
 

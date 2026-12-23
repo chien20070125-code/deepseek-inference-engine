@@ -18,3 +18,4 @@ Strata DSV41. Their copyright lines:
 | `src/ops.rs` `attend`, `topk_sorted`, `candidate_rows` | `ref.py:197-225`, `ds4_kernels.cu:771-1025` | attention with sink, indexer top-k, candidate blocks |
 | `src/engram.rs` | `src/dsv41/model/impl_engram.inc:53-67`, `ref_gguf.py:130-145` | n-gram hash |
 | `src/model.rs` | `ref.py:228-371`, `ds4_kernels.cu:1460-1483`, `impl_load.inc:1956-1984` | block order (lagged pre-mix), attention / compressor / indexer flow, Engram gate, BF16 embedding |
+| `src/dspark.rs` | `src/dsv41/model/impl_draft.inc`, `impl_attn.inc`, `tools/dsv41/dspark_ref.py` | the steps of the DSpark drafter |

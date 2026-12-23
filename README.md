@@ -39,7 +39,7 @@ DeepSeek V4.1 Flash 是可以免費下載的 AI 模型，能聊天、寫程式�
 | 11 萬 token（大約 15 萬個中文字） | 約 6,900 token/秒 | 約 16 秒 |
 | 100 萬 token（大約 140 萬個中文字），只量一次 | 約 5,400 token/秒 | 約 3 分鐘 |
 
-這些數字開了幾個「用一點精確度換速度」的選項，列在後面的「進階選項」。下面的安裝指令沒有開這些選項，寫回答大約是 116 token/秒（較早版本的數字）。
+這些數字開了幾個「用一點精確度換速度」的選項，列在後面的「進階選項」。下面的安裝指令沒有開這些選項，寫回答會慢一些：中文 134 token/秒、英文 121 token/秒、程式碼 144 token/秒。
 
 ## 需要什麼
 
@@ -52,7 +52,7 @@ DeepSeek V4.1 Flash 是可以免費下載的 AI 模型，能聊天、寫程式�
 | 硬碟空間 | 模型檔約 260 GB | 模型檔約 260 GB |
 | 作業系統 | Windows 11 | Windows 11 |
 
-- 顯示卡要是 NVIDIA RTX 50 系列。
+- 顯示卡要是 NVIDIA RTX 50 系列，驅動程式請先更新到最新版。
 - 兩台電腦用 Thunderbolt 線或 2.5G 網路相連。上面的速度是用 Thunderbolt 量的。
 
 ## 怎麼安裝
@@ -69,9 +69,14 @@ DeepSeek V4.1 Flash 是可以免費下載的 AI 模型，能聊天、寫程式�
 | `…DSpark.gguf` | 負責「先猜」的小模型 |
 | `mmproj….gguf` | 看圖片 |
 
-**2. 編譯程式**
+**2. 下載程式**
 
-在第一台電腦先安裝 [CUDA 13.5](https://developer.nvidia.com/cuda-downloads)、[Rust 1.100](https://www.rust-lang.org/tools/install) 和 [Visual Studio](https://visualstudio.microsoft.com/downloads/)（安裝時勾選「使用 C++ 的桌面開發」）。
+到[下載頁](../../releases)下載編譯好的 `dsrs.exe`。第一台電腦還要安裝 [CUDA 13.5](https://developer.nvidia.com/cuda-downloads)。
+
+<details>
+<summary>想自己編譯的話</summary>
+
+在第一台電腦再安裝 [Rust 1.100](https://www.rust-lang.org/tools/install) 和 [Visual Studio](https://visualstudio.microsoft.com/downloads/)（安裝時勾選「使用 C++ 的桌面開發」）。
 
 在這一頁上方按綠色的「Code」，選「Download ZIP」，解壓縮後在那個資料夾裡執行：
 
@@ -79,13 +84,15 @@ DeepSeek V4.1 Flash 是可以免費下載的 AI 模型，能聊天、寫程式�
 cargo build --release -p ds-cli
 ```
 
-第一次要等一陣子。完成後的程式是 `target\release\dsrs.exe`。
+第一次要等幾分鐘。完成後的程式是 `target\release\dsrs.exe`。
+
+</details>
 
 **3. 兩台電腦各建一個資料夾 `C:\dsrs`**
 
 兩台都放進 `dsrs.exe`，模型檔放在 `C:\dsrs\models\DeepSeek-V4.1-Flash`。
 
-第二台如果沒有安裝 CUDA，到第一台的 CUDA 安裝資料夾，從 `bin\x64` 複製 `cublas64_13.dll` 和 `cublasLt64_13.dll`，放在第二台的 `dsrs.exe` 旁邊。
+第二台不用安裝 CUDA。到第一台的 CUDA 安裝資料夾，從 `bin\x64` 複製 `cublas64_13.dll` 和 `cublasLt64_13.dll`，放在第二台的 `dsrs.exe` 旁邊。
 
 接下來的指令都在 `C:\dsrs` 裡執行。
 
@@ -105,7 +112,7 @@ cargo build --release -p ds-cli
 .\dsrs.exe worker --listen 192.0.2.2:27850 --layers 20-39 --devices 0+1 --key-file link.key --gguf models/DeepSeek-V4.1-Flash --seats 2 --ctx 1048576 --expert-gb 11.8 --ram-gb 48
 ```
 
-Windows 防火牆詢問時，按「允許」。等視窗出現 `listening on` 那一行，再做下一步。
+如果說缺少 `VCRUNTIME140.dll`，先安裝微軟的 [Visual C++ 執行元件](https://aka.ms/vs/17/release/vc_redist.x64.exe)。Windows 防火牆詢問時，按「允許」。等視窗出現 `listening on` 那一行，再做下一步。
 
 **6. 啟動第一台電腦**
 
@@ -117,7 +124,7 @@ Windows 防火牆詢問時，按「允許」。等視窗出現 `listening on` �
 
 **7. 開始用**
 
-在第一台電腦用瀏覽器打開 `http://127.0.0.1:8095/health`，看到 `"status": "ok"` 就成功了。如果是 `"loading"`，表示還在載入，等一下再重新整理。
+在第一台電腦用瀏覽器打開 `http://127.0.0.1:8095/health`，看到 `"status": "ok"` 就成功了。載入大約要半分鐘，這段時間網頁打不開是正常的，等一下再重新整理。
 
 接著在你的軟體裡設定 API 網址，API 金鑰隨便填：
 
