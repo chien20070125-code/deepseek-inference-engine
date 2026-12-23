@@ -1,0 +1,16 @@
+[package]
+name = "ds-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Jobs of the serving side, written by a model with conversations in seats: queue, reading in parts, replies together, controls"
+
+[dependencies]
+ds-core = { path = "../ds-core" }
+ds-cuda = { path = "../ds-cuda" }
+ds-engine = { path = "../ds-engine" }
+ds-gguf = { path = "../ds-gguf" }
+ds-quant = { path = "../ds-quant" }
+ds-sample = { path = "../ds-sample" }
+ds-spec = { path = "../ds-spec" }
+ds-state = { path = "../ds-state" }

@@ -1,0 +1,8 @@
+[package]
+name = "ds-sample"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Token sampling on f32 logits: greedy, temperature, top-k, top-p, min-p, penalties, logit bias; seedable xoshiro256**"
+
+[dependencies]

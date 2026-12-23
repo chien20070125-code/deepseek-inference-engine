@@ -1,0 +1,14 @@
+[package]
+name = "ds-link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Link layer between the two PCs: framed, authenticated, multi-path TCP with probes, message classes, idempotent re-send and fallback (std only)"
+
+[[bin]]
+name = "ds-link-bench"
+path = "src/bin/ds-link-bench.rs"
+
+[dependencies]
+# for the benchmark alone: the library works with any allocator
+ds-alloc = { path = "../ds-alloc" }

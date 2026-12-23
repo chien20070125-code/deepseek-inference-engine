@@ -1,0 +1,8 @@
+[package]
+name = "ds-tok"
+description = "Byte-level BPE tokenizer for the DeepSeek V4.1, Qwen3.8 and Qwen4 vocabularies (no dependencies)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

@@ -1,0 +1,13 @@
+[package]
+name = "ds-vision"
+description = "CPU reference of the DeepSeek V4.1 Flash picture tower (mmproj GGUF) and the ds-see tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ds-gguf = { path = "../ds-gguf" }
+ds-quant = { path = "../ds-quant" }
+# bf16_round in the library; the trunk and the tokenizer in ds-see
+ds-ref = { path = "../ds-ref" }
+ds-tok = { path = "../ds-tok" }

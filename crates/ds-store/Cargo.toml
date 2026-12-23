@@ -1,0 +1,9 @@
+[package]
+name = "ds-store"
+description = "Weight store: unbuffered expert loader, host arena, VRAM expert cache policy, table-row reader (Windows)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ds-gguf = { path = "../ds-gguf" }

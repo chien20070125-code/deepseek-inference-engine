@@ -1,0 +1,22 @@
+# name	format	k	n_rows	golden_source	model_file	tensor	expert	first_row	abs_offset	tensor_end
+iq1m_up_e0	IQ1_M	5120	2	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00004-of-00007.gguf	blk.0.ffn_up_exps.weight	0	0	2551518304	3542422624
+iq1m_up_e383	IQ1_M	5120	2	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00004-of-00007.gguf	blk.0.ffn_up_exps.weight	383	2302	3542420384	3542422624
+iq1m_down_e5	IQ1_M	2304	2	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00004-of-00007.gguf	blk.0.ffn_down_exps.weight	5	77	558545912	1536509024
+iq2xxs_up_e0	IQ2_XXS	5120	2	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00004-of-00007.gguf	blk.10.ffn_up_exps.weight	0	0	34404191328	35572042848
+iq2xxs_up_e100	IQ2_XXS	5120	1	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00004-of-00007.gguf	blk.10.ffn_up_exps.weight	100	7	34708328568	35572042848
+iq2xs_up_e0	IQ2_XS	5120	2	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00005-of-00007.gguf	blk.17.ffn_up_exps.weight	0	0	19929189824	21238599104
+iq2xs_up_e250	IQ2_XS	5120	1	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00005-of-00007.gguf	blk.17.ffn_up_exps.weight	250	1234	20783496144	21238599104
+iq4nl_ple_r0	IQ4_NL	256	64	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00003-of-00007.gguf	per_layer_token_embd.weight	0	0	192	110595290592
+iq4nl_ple_r5e8	IQ4_NL	256	64	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00003-of-00007.gguf	per_layer_token_embd.weight	0	500000000	72000000192	110595290592
+q5k_tokembd_r0	Q5_K	5120	3	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00004-of-00007.gguf	token_embd.weight	0	0	19296	455084896
+q5k_tokembd_r100000	Q5_K	5120	1	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00004-of-00007.gguf	token_embd.weight	0	100000	352019296	455084896
+q6k_gate_e0	Q6_K	2560	3	gguf-py	Qwen3.8-Flash-Next-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00004-of-00006.gguf	blk.0.ffn_gate_exps.weight	0	0	1613058272	2301186272
+q6k_gate_e511	Q6_K	2560	3	gguf-py	Qwen3.8-Flash-Next-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00004-of-00006.gguf	blk.0.ffn_gate_exps.weight	511	637	2301179972	2301186272
+q8_0_attnkv	Q8_0	5120	3	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00004-of-00007.gguf	blk.0.attn_kv.weight	0	0	455084896	457870176
+q8_0_down_e3	Q8_0	640	8	gguf-py	Qwen3.8-Flash-Next-Q6_K_XL/Qwen3.8-Flash-Next-UD-Q6_K_XL-00004-of-00006.gguf	blk.0.ffn_down_exps.weight	3	0	725250272	1611317472
+mxfp4_up_e0	MXFP4	5120	2	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-DSpark.gguf	blk.0.ffn_up_exps.weight	0	0	1609585408	2411746048
+mxfp4_up_e127	MXFP4	5120	2	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-DSpark.gguf	blk.0.ffn_up_exps.weight	127	2302	2411740608	2411746048
+mxfp4_down_e1	MXFP4	2304	2	gguf-py	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-DSpark.gguf	blk.0.ffn_down_exps.weight	1	0	813691648	1609585408
+bf16_attnkv	BF16	5120	2	numpy-bf16-shift	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-DSpark.gguf	blk.0.attn_kv.weight	0	0	7224717312	7229960192
+f16_pleconv	F16	4	1024	numpy-float16	Qwen4-35B-A3B-Q8_0/Qwen4-35B-A3B-Q8_0-00001-of-00002.gguf	blk.1.ple_conv1d.weight	0	0	2899113056	2899178592
+f32_kvnorm	F32	512	1	numpy-view-f32	DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-Engram-Q3_K-00004-of-00007.gguf	blk.0.attn_kv_a_norm.weight	0	0	457870176	457872224

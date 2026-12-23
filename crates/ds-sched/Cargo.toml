@@ -1,0 +1,11 @@
+[package]
+name = "ds-sched"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The scheduler: from jobs to windows (ds_core::engine::Engine over a Backend)"
+
+[dependencies]
+ds-core = { path = "../ds-core" }
+ds-sample = { path = "../ds-sample" }
+ds-state = { path = "../ds-state" }

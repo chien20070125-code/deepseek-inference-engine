@@ -1,0 +1,12 @@
+[package]
+name = "ds-gguf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reader for GGUF v3 model sets split over several shard files (headers, typed metadata, tensor table, positioned reads)"
+
+[dependencies]
+
+[[example]]
+name = "gguf_ls"
+path = "examples/gguf_ls.rs"

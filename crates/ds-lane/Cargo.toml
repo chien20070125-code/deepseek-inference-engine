@@ -1,0 +1,13 @@
+[package]
+name = "ds-lane"
+description = "CPU lane: routed experts that are not in VRAM, computed by a pool of CPU threads"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ds-gguf = { path = "../ds-gguf" }
+ds-quant = { path = "../ds-quant" }
+
+[dev-dependencies]
+ds-ref = { path = "../ds-ref" }

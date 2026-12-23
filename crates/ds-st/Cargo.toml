@@ -1,0 +1,11 @@
+[package]
+name = "ds-st"
+description = "Reader for safetensors model folders (headers, tensor index over several files, ranged reads) and the Qwen4-35B tensor map"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ds-core = { path = "../ds-core" }
+ds-quant = { path = "../ds-quant" }
+ds-gguf = { path = "../ds-gguf" }

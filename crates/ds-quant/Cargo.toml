@@ -1,0 +1,8 @@
+[package]
+name = "ds-quant"
+description = "CPU reference decoders (to f32) for the GGUF weight formats of the ds-rs engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

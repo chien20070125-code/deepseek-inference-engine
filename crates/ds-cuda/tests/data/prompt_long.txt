@@ -1,0 +1,42 @@
+下面是一本旅館工作手冊的草稿，請先讀完，再回答最後的問題。
+
+一、開門之前
+每天早上五點半，值班的人先把大廳的燈打開，然後檢查鍋爐的水位。水位低於紅線時，不要自己加水，先打電話給維修組。山上的早晨很冷，冬天的時候門把會結冰，所以門口要放一桶溫水和一塊乾布。客人如果提早下樓，請他們坐在壁爐旁邊，並且送上一杯熱茶。茶葉放在左邊第二個抽屜，紅茶和烏龍茶分開放，不要混在一起。
+
+二、早餐
+早餐從七點開始，九點半結束。廚房每天準備三種主食：白粥、饅頭和烤吐司。小菜有醬瓜、豆腐乳、炒青菜和煎蛋。有客人對花生過敏，所以花生要裝在有蓋子的罐子裡，湯匙也要分開。上個月有一位老先生說粥太稠，我們後來把米和水的比例改成一比十，大家都覺得比較好。如果遇到登山的團體，要多煮二十顆水煮蛋，讓他們帶在路上吃。
+
+3. The boiler room
+The boiler is older than most of the staff. It was installed in the summer of 1987 and has been repaired eleven times since then. The pressure gauge on the left shows the water circuit; the gauge on the right shows the heating circuit. Normal values are 1.2 to 1.8 bar on the left and 0.9 to 1.4 bar on the right. If the right gauge drops below 0.7 bar, close valve B first, then valve A, and wait for ten minutes before you open them again in the reverse order. Never open both valves at the same time. Write the time, the two readings and your initials in the green notebook. The notebook hangs on a string next to the door, because it has been lost twice.
+
+四、房間
+旅館一共有二十四間房，一樓八間，二樓十間，三樓六間。三樓的房間沒有電梯，所以年紀大的客人要安排在一樓。每間房要有兩條毛巾、一條浴巾、一個熱水瓶和一支手電筒。手電筒很重要，因為颱風來的時候常常停電。退房的時間是上午十一點，但是如果當天沒有新的客人，可以讓他們多留一個小時，不另外收費。打掃的順序是先開窗，再換床單，最後才拖地。地板是舊的檜木，不能用太多水，拖把要擰乾。
+
+5. A small script
+The young cook wrote a script that prints the shopping list. It is short, and everybody may change it:
+
+def shopping(guests, days):
+    eggs = guests * days * 2
+    rice_kg = guests * days * 0.12
+    tea_g = guests * days * 5
+    for name, amount in [("eggs", eggs), ("rice", rice_kg), ("tea", tea_g)]:
+        print(f"{name:>6}: {amount:8.2f}")
+
+shopping(18, 3)
+
+六、天氣和步道
+往瀑布的步道全長三點二公里，來回大約兩個半小時。下過大雨之後，第二座木橋會很滑，請提醒客人穿有紋路的鞋子。秋天的下午常常起霧，能見度有時候不到二十公尺，所以下午三點以後就不要再出發。如果有人在天黑之前沒有回來，先打他的手機，打不通就通知山屋，同時準備兩個人、兩支手電筒和一條繩子。去年十月有一對夫妻走錯岔路，後來是山屋的狗找到他們的。
+
+7. Letters
+Guests still send letters. We keep them in a wooden box under the front desk, sorted by year. Some of them are thank-you notes, others are complaints about the hot water, and one of them, from a retired teacher, is a poem of four lines about the cat that sleeps on the stairs. Please answer every letter within two weeks. A short answer is fine. If a guest asks for a discount, do not promise anything; pass the letter to Mrs. Chen, who decides about prices.
+
+八、晚上
+晚上十點以後，大門要鎖上，但是側門留著，給晚回來的客人使用。值夜班的人每兩個小時走一圈，順序是鍋爐房、廚房、洗衣間、二樓走廊和三樓走廊。如果聽到奇怪的聲音，先不要緊張，多半是屋頂上的飛鼠。把看到的事情記在藍色的本子上，寫清楚時間和地點。
+
+9. The dog, the cat and the bees
+The dog belongs to the mountain hut, not to us, but it visits every Tuesday. The cat may sleep anywhere except in the kitchen. There are four bee hives behind the laundry room; do not mow the grass there between May and September, and do not wear perfume when you hang up the sheets.
+
+十、帳目
+每天晚上九點結帳，現金和刷卡分開記。零錢不夠的時候，到保險箱拿一包五十元的硬幣，拿了要簽名。上個星期二少了三百二十元，後來發現是有人把洗衣費記到早餐那一欄，所以請大家寫字寫清楚一點。
+
+問題：請用條列的方式，寫出一個新來的員工第一天早上應該做的五件事，並且說明鍋爐右邊的壓力表低於 0.7 bar 的時候要怎麼處理。

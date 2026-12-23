@@ -1,0 +1,11 @@
+[package]
+name = "ds-plan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Model facts from GGUF headers, placement over GPUs and RAM, the first resident set, the settings file and the switch registry"
+
+[dependencies]
+ds-gguf = { path = "../ds-gguf" }
+# for its SHA-256 only
+ds-state = { path = "../ds-state" }

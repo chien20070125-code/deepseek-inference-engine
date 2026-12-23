@@ -1,0 +1,23 @@
+[package]
+name = "ds-engine"
+description = "The whole DeepSeek V4.1 Flash model on one GPU: trunk stages, expert cache, head"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ds-cuda = { path = "../ds-cuda" }
+ds-gguf = { path = "../ds-gguf" }
+ds-lane = { path = "../ds-lane" }
+ds-link = { path = "../ds-link" }
+ds-quant = { path = "../ds-quant" }
+ds-ref = { path = "../ds-ref" }
+ds-sample = { path = "../ds-sample" }
+ds-spec = { path = "../ds-spec" }
+ds-state = { path = "../ds-state" }
+ds-store = { path = "../ds-store" }
+
+[dev-dependencies]
+ds-gguf = { path = "../ds-gguf" }
+ds-tok = { path = "../ds-tok" }
+ds-vision = { path = "../ds-vision" }

@@ -1,0 +1,29 @@
+[package]
+name = "ds-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "dsrs"
+path = "src/main.rs"
+
+[features]
+default = []
+cublas = ["ds-cuda/cublas"]
+
+[dependencies]
+ds-alloc = { path = "../ds-alloc" }
+ds-core = { path = "../ds-core" }
+ds-cuda = { path = "../ds-cuda" }
+ds-engine = { path = "../ds-engine" }
+ds-gguf = { path = "../ds-gguf" }
+ds-host = { path = "../ds-host" }
+ds-link = { path = "../ds-link" }
+ds-plan = { path = "../ds-plan" }
+ds-quant = { path = "../ds-quant" }
+ds-ref = { path = "../ds-ref" }
+ds-tok = { path = "../ds-tok" }
+ds-sample = { path = "../ds-sample" }
+ds-serve = { path = "../ds-serve" }
+ds-spec = { path = "../ds-spec" }

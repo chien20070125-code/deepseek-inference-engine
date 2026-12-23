@@ -1,0 +1,11 @@
+{
+  "parts": {
+    "worker": ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "user@192.0.2.2",
+               "C:/dsrs/dsrs.exe worker --with-stdin yes --listen 192.0.2.2:27850 --layers 20-39 --seats 2 --ctx 1048576 --expert-gb 11.8 --ram-gb 48 --gguf C:/dsrs/models/DeepSeek-V4.1-Flash --key-file C:/dsrs/link.key --counts C:/dsrs/deepseek-1214.counts"],
+    "server": ["dsrs", "serve", "--listen", "127.0.0.1:8095", "--model-name", "deepseek-v4.1-flash", "--seats", "2", "--ctx", "1048576",
+               "--gguf", "C:/dsrs/models/DeepSeek-V4.1-Flash", "--remote", "192.0.2.2:27850", "--remote-wait", "120", "--key-file", "C:/dsrs/link.key",
+               "--expert-gb", "16", "--ram-gb", "70", "--counts", "C:/dsrs/deepseek-1214.counts", "--draft"]
+  },
+  "health": "127.0.0.1:8095",
+  "not_beside": []
+}

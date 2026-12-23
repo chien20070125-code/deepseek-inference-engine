@@ -1,0 +1,8 @@
+[package]
+name = "ds-state"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Conversation store: units with picture keys, 256-unit block chain, KV pages, restore points, resume rule, seats, side buffers, write-behind persistence"
+
+[dependencies]

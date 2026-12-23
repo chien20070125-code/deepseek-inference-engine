@@ -1,0 +1,9 @@
+[package]
+name = "ds-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared types: JSON values and the contract between the serving side, the scheduler and an engine"
+
+[dependencies]
+ds-sample = { path = "../ds-sample" }

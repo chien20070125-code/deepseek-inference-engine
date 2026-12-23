@@ -1,0 +1,1001 @@
+# stops;events per token;token:event sent;stop string hit    ('_' = newline)
+c,b,a_>c;cbc cb_ c_;;b
+_中;cb c,cab,c__;1:cb 2:cab 2:c_ 3:c_;
+b<ab,ab;cb,c,c<c中 c<>c cc<|bb|,cb,c< ca,c>,cb c<a;1:cb<c中 2:c<>c 3:cc<|bb| 4:cb<a> 6:cb<a;
+c>中a;c,cb,c> c cc>cc>中 ca;1:cb 1:c> 3:cc>c;c>中a
+|b;cbb;1:cbb;
+cbaa;cc,c,cb ca c ca ca c,c c< c_|,ccc,cb ca c caa,ca,c_b|_;;cbaa
+>>,<中|a,>>;cca中b>>,c<中>,ra c>;1:cca中b;>>
+a>b>,c_,><;;;
+a|ba,baa,a|baa;ca|ba中a,caca<;;a|ba
+cb中;ccb,c中b,c>b t<| c_;;cb中
+aabb,aabb|中;c>,cb中b,c|a ca;1:c> 1:cb中b 1:c| 3:caa;
+a_>;c<>bb;1:c<>bb;
+bb<a,b,bb_a;c t|,c中,t中<_ cbb;2:t| 2:c中 2:t中<_;b
+bcb;cb,cc,cb< cb;;bcb
+|a<b<,cb|>,cb|,cb|><>;c,cc,c| ca c c< ccb,c|>a中a;1:cc 5:c|a<;cb|>
+b>b||b,b>b||b,|;c中a;1:c中a;
+b>|aba,>_c中,b>|aba;c>_c,c,c中;;>_c中
+ab,|_,|,_;c| c_|c,c<ab;;|
+b中;cbb中<b中;1:cb;b中
+a>cb;c_b ca c>a,c_b ca中 ca c>b中_;1:c_b 3:ca> 3:ca_b 4:ca中 6:ca>b中_;
+中bb;c中b,cb c中中 cbb c< c_ c||a ca>b ca中b||;;中bb
+c中aba,c中,|中a;ccaa;1:ccaa;
+a,a>a;cb|中_a>;1:cb|中_;a
+<__>;c><b,cc,c_ c,cbc中,c<__ c_a c中c,c<__;1:c><b 1:cc 1:c_ 2:cbc中 3:c<___a 4:c中c 5:c<__;
+中|a<_中b_,中|a<_中;ca;1:ca;
+ab中c,b|中<,_aaa,b<中a;cb,c< c|中 cba| cb c cb c<,c中c> cc,ca,cb|中<;2:cb<|中 3:cba| 6:cb 7:cb<中c> 8:cc 8:ca;b|中<
+|bb中,bb_,|bb中中_a,|bb中中_;c|bb中|b cb中中_|;;|bb中
+|bac;c中,c_a r|ca c||b,cac,c|ba c| cb tb_中,ca;1:c中 1:c_a 2:r|ca 3:c|;|bac
+b<,>,>a|>中;c|<abab c<;1:c|<aba;b<
+a>,a>,a>,a;ca c>><,caa caa,c>|c|_;;a
+c|_b,b中_;c_b c,c< ca> caa;1:c_ 2:cb< 3:ca> 4:caa;
+c中_<|>;c cc中_,c,c<|;3:cc中_<|;
+a>,_;c_ cb,ca>;;_
+a>c,a>;c,ca>a c>a中 ca;;a>
+_中bb<;c>_ cb<,cb cb c c<_中bb中 ca c| c_b;1:c> 2:c_b< 2:cb 3:cb 5:c<_中bb中 6:ca 7:c| 8:c_b;
+c中|>,>,b|b;ccb;1:cc 2:cb;
+|b<aa,>aab;ca ca c| cb,c<,t< ca,ca|b<aa;1:ca 2:ca 4:c|b< 4:t< 5:ca 5:ca;|b<aa
+aa,|ba,|baaab,|baa;c| cb,c|,cbaaab| cb;2:c|b;|ba
+>bc;c,c c| cc>b c,c,ccb c,c_,c cbac c_;2:c| 3:cc;>bc
+b||,c,cb||ba;cc,cb,rc c| cb,c>,cc;;c
+_|__,>_|<;cb,cab_<>_,c> c,c_| c<;1:cb 1:cab_< 1:c>_;>_|<
+b_c<b中;cb_c<b_ cc c<,cb中b_c< cb,c中b_,cc< cb中;1:cb_c<;b_c<b中
+<ab<c;c<,c<a<,cab<c<< ca,ca_<ab<,cc<a cb,c<;1:c<<a;<ab<c
+<>a,b<<<>a,b<<<>a,bab;c<> cbabb_<,c>,caab<>< cb,c中;2:c<>;bab
+|a_中b,b,a|_,_a;cab;1:ca;b
+|>|,ba,a<中aa,a;cbba;1:cb;ba
+<<,a<<,c<中>,_a<<;cbb><_a;1:cbb>< 2:c_a;
+c;;;
+cc,b|a,b;cbbb,c|,ca;;b
+abb_>,abb_><,b_>;caabb_>,c,c中b c c ca,ca;1:ca;abb_>
+ab;ca c_ c,cb_a_|b,c|a c|<<aa;2:ca_ 3:cb_a_|b 3:c| 4:ca|<<a 5:ca;
+|_中aa<,__b,|_中aab,bb;c,c_b,cbb cb;1:c_;bb
+a>b,b,bc;c,cbc;;b
+>,a__a>,b>>>,b>;ca< c||,ca,c c_ cb;1:ca< 2:c|| 4:ca_ 5:cb;
+>;c_;1:c_;
+|ccaaba;c cc|ccaa cb,ca c| ccca,caba|cc,cab c cb cb|,ccca;2:cc;|ccaaba
+bbc<,>bb,bbc,bbc;c c>bb,cb cbc;;>bb
+a中;ca c中 c,ca,cab c| c,ca中a,c caa,c中;;a中
+>|,>,><_,c<ab|;cc<a,cb|中bca,c c_a> c c< c中 ca;;c<ab|
+><_a<,ba中>b;cba,cb,ca中bba中;1:cba 1:cba中b 2:cba中;
+|;c_;1:c_;
+cc<b,中;cc|cccc c<b c caa,cbbcc<b,c中;1:cc|cc;cc<b
+c;c中 cc_c cbb,ca,c中;1:c中;c
+a|>_b,_b中|<,_;c<aa tb c|>b t__a ca raa,c,cc> c cc c c中a| c>;1:c<a 2:ca 2:tb 3:c|>b 4:t__a 6:ca 6:raa 6:cc> 8:cc 10:c中 12:ca|>;
+a<_,a<_;c,ca< c_,c中 c<a< c ca ca<ac;;a<_
+中;;;
+_c中|bbc|,_c中|,_c中|;c_ rbc,cc,c中 c|b,cb,r>a cb ca;2:c_ 2:rbc 2:cc 2:c中 3:c|b 3:cb 3:r>a 4:cb 5:ca;
+<baa|a;;;
+caaa;cc c,ca,caac ca ccaaac_;;caaa
+b中cbc;c<bbc;1:c<bbc;
+ac;c ca;3:ca;
+<;c_ c中 c中a><a<;1:c_ 2:c中 3:c中a>;<
+_中;c__中;1:c_;_中
+b|c;cb| cb,c,c| cc,cb|,cbb;2:cb|;b|c
+b|;cb|c ca|,ca cbc;;b|
+ab中b;cab中bab;;ab中b
+_a>aa;c_,ca>aa_a,c>_a;;_a>aa
+中<c中,|a,<<>中;cb_c,cc,c<< c>中b;1:cb_c 1:cc;<<>中
+_<aa,_<aaa>中,aa,<aaa;c<a,c,caa_<aa ca c,c> c,c c,c c中;;<aaa
+<<c_,bb,中>bb>c,中>bb;c<<c,c中,c>;1:c<<c 2:c中>;
+cab,aa>ab>,<bb中,aa>ab>;c<c;1:c< 2:cc;
+中中|c,c;cb t>,c< ca c> c中;1:cb 2:t> 2:c< 3:ca 4:c> 6:c中;
+|,b;ca|;1:ca;|
+<aa;;;
+a_|,|;ca,c_<b rbb;1:ca_<b 2:rbb;
+abbac,bbac;c,c,c ca,cbba>|a c cbb_中|c c_aa;2:cabba>| 4:cabb_中|c 5:c_a 6:ca;
+b>b中,<b>,a|abb;ca|abb|,cca|abb,ca|a;;a|abb
+中>|_>,<<;c中 t中aa c>|_ rb中 c中>>中>中 ca;2:c中 2:t中aa 3:c>|_ 4:rb中 5:c中>>中> 6:c中a;
+a中,aa<ab|,aa<ab|,aa<ab|中;ca caa,c>ba,c c,ca<,ca c cb,c c|;2:ca 2:caa>b;aa<ab|
+ba><,ba><;cbba c><b cb,ca c|>,ca,c c中ba><a;1:cb;ba><
+b;cbbb中_b c|b,cc c|,c cb c<a;;b
+_<|aa,<aa,a,_<|a;c,ca___<| c ca ca c中;;a
+ba|aa_<,aa,ba|aaa;cba,c| ca;3:cba|a;
+>|<cb;ca中c|>| c<>,r中 c|<>|<c ca,ta> c|a;1:ca中c| 2:c>|< 2:c> 2:r中 3:c|< 4:c>|<ca 4:ta> 5:c|a;
+_abc;cc,cb中_a;1:cc 1:cb中 2:c_a;
+abc;cb中 c ca;1:cb中 4:ca;
+bbbc中b,bc中;c,c>bc ra|b c中bbbc中 cb,cbc中bcb;1:c> 2:cbc 2:ra|b 3:c中bb;bc中
+bbbbba,bbbbbaba;c中bb,cbb;1:c中 2:cbbbb;
+cabb;c,cca,cbabbca cbbc cab ca<_ cac|cab,cbcab;1:ccababb;cabb
+<c;cb,c tba,c<cb中_<;1:cb 2:tba;<c
+_中cb_,aa,baa中;c,ca;2:ca;
+c,中中ca,|>c中>;cb c|中 c中c;1:cb 2:c| 3:c中中;c
+b>中;cb>b>中;1:cb>;b>中
+cb|cc;c_| cccc cb,c|;1:c_| 2:ccc 4:ccb|;
+>aa,中中|,>aa__|,aa_;c中> ca中,c>,c caa c_,c_ c<>aa;1:c中 2:c>a 2:c中;>aa
+中ba|ac,中|_b,b中中b,a_;c,c中| c c_ c cb,c中b;;中|_b
+bb>b,>中,b>b,bb>b;c> c c_ cb,cb;3:c>_ 5:cbb;
+c中>,中|b>_c,中|b>_;cc ca| c c<a cbb;2:cca| 4:c<a 5:cbb;
+_bb,a|bbb,>_bbc;c_aa;1:c_a 2:ca;
+aab||a;cbb,c,c c>> c<aa c,c cb<baab,c||a,cab c c| c|aab|;1:cbb 2:c>> 3:c< 5:caab<b;aab||a
+c,b<;c c_;2:c_;
+>b|b<,>b|,|,中a;c ca,ca,c c c中a_|;2:ca 2:ca;中a
+a;ca|,ca>_<<>,ca;;a
+ba;c< c cbab,ca;1:c<;ba
+a中aa,a中aaba中,b;ca,c中 caab c,c ca;;a中aa
+_ab,>>a_,>>a_ab中;c|>>a_a,cb中_ cb|b>>a,c_,ca cb中中中;1:c|;>>a_
+_,b_,a;c中|中 c_bc c<bc;1:c中|中;_
+baaaa;cbaa ca,c,ca cbab,caaa ca;;baaaa
+||c>,abc>,c|b<;c_,c,c c c_<aaca cb cc>;1:c_ 3:c_<aac;abc>
+>ba,>ba<,>ba,>ca;c>>> c>>;1:c>> 2:c>> 3:c>;
+a|cb,a|cb_b,a|cbb,a|cbab;c|b中>a| c cc,r_cb,c cba c|cbaba cb ca|c;1:c|b中> 3:ca|c 3:r_cb 4:cb;a|cb
+>_;c>,c_>_ c>_ c中 c|a_a;;>_
+accc<;cc cc;1:cc 2:cc;
+>b;ca c> c> c><< cab rb c|,cc t_a ca;1:ca 3:c> 4:c>><< 5:cab 6:rb 7:c| 7:cc 8:t_a 9:ca;
+b|c;cb|<;1:cb|<;
+<><,中b_bab;c> ca__中b< c c>;1:c> 2:ca__中b 5:c<>;
+>a|b中a<,b中,_a,>bac;caa< c_a中,c cb,cb中>_;1:caa<;_a
+aab;caabaa> cac;;aab
+<b<ac;c|_>,c|<,c cb< c<b> c,c<ab_>中 c中 c<,c cb<a,cc;1:c|_> 1:c| 3:c<b<<b> 4:c<ab_>中 5:c中;<b<ac
+ca_,_abac<aa,b>>b;c_a,cb,ca cc,c t|_,c<aaa;3:c_abac 3:t|_ 3:c<aaa;
+b中ab_a,ab_a;cb中 cab,c_ab中b中 cab c_ ca,c< c|_;;b中ab_a
+||a,b中;c|;2:c|;
+<<_>,a<;c>中<<<_,c> c,c<<,c_ c>,c c ca,c< c,r|,c<b c_<<_>;1:c>中<;<<_>
+<bab中中ba;c<b,cab中<ba,c|_ ca< cba cb,c中;1:c<bab中 1:c<ba|_ 2:ca 5:c<bab中;
+<,_中b><中a,|cb<b,_中b><;c|_ c中b c c> c<<,cc>;1:c|;_中b><
+中<;c中<b,c>,cb cb,t<> c c>,c中中;;中<
+a<<c,|b,|;c中,ca c|,c中中||;1:c中 2:ca;|
+_b|,_b|a,_b||a,_b|;c,ca中,c c>,c_b c| c c| ca_b|<b c_b;1:ca中 2:c>;_b|
+a;cb;1:cb;
+<a<,<a<;c<a<a_;;<a<
+a<,a,_>>_;cc c,c<_中 ca;1:cc 2:c<_中;a
+a,|a>,b;c|,c| c_ ca;1:c| 2:c|_;a
+ab>>|c;ca;2:ca;
+abb,>bab;ca>,cb ca,c,ca cbabb;1:ca 2:c>ba 3:cab;abb
+a<ca,a中,<ca;cc ca< c,ccaaa;1:cc;a<ca
+<c;c中 cbbb,c<c;1:c中 2:cbbb;<c
+b,a|a_b;ca cc|a|a| ca_b ca c|a c|a;2:cac|a|;a|a_b
+a<aa;;;
+ab>,aac,>,aab>b;cb,c,c><b c,c||,cb;1:cb;>
+bb,acc,c,acc;cab;1:ca 2:cb;
+<><b,|_c,<_<c;c_ cc;1:c_ 2:cc;
+b中_;cc_bb中_,c,c|;1:cc_b;b中_
+__cb,aaa>|_,aaa>|__,a;c_,ca ca,ca>;1:c_;a
+中;cbc,c中 r>;1:cbc;中
+b中b<,中b<;cb中 cbb中;2:cb中b 3:cb中;
+bc;;;
+|,a<c>;c< ca c|>c ca<,cc>;1:c< 3:ca;|
+ab;c<|;1:c<|;
+|_,<_中_,<,<<ab;cc ca,cc,c_<c中c|;1:cc 2:ca 2:cc 2:c_;<
+a|中_<,a|中_<,b_bb,a|中_<;caa|,c中_,ca|中_b_ cb ra> c,cb;1:ca 1:ca|中_a|中_ 3:cb_b 3:ra> 5:cb;
+a中a>;c><acaa,ca,ca ca中a;1:c><aca 1:ca 1:ca 2:ca 3:ca中a;
+<b中,a中abc,a中abc<a;c,c<b中__<,cb中 c<b;;<b中
+b|ab_,b|ab;cac,cc<< cbc,t|a,cbb|ab_ c|;1:cac 1:cc<< 2:cbc 2:t|a 2:cb;b|ab_
+|中b中|,|中b中|_<;c|中 cb中|,c|中b|中_,ca ca,cbb<;;|中b中|
+b<>a>__,_|;c_b,c> ca c,c_ ca cc>,c cb c<>a>__;1:c_ 1:cb> 2:ca 4:c_a 5:cc>;b<>a>__
+a;cb c<;1:cb 2:c<;
+>>;c c,c,c> cb;3:c>b;
+b<_,b<_|>,|,b<_;cb< c_,c| c c|_;;b<_
+>b|,_c>b|b;;;
+b|中<b,cb||,cb|;cb|中,c<b cc,cb| c|,cb| c中<b;;b|中<b
+<;c<a中;;<
+b>>中_|;c cb<>>中b,ca,t|c_;2:cb<>>中 2:cba 2:t|c_;
+bba>b,b;cb caa_abb,cb,cb caa<b;;b
+>c,<b中<,__|b;c__ c中>,c< cb c c< cb,c中 c<,c<b中;2:c__中 2:c> 5:c<b;<b中<
+>|<a<,>|<_c,|>,>|<;c|a cb中 c中;1:c|a 2:cb中 3:c中;
+b,ab,<>>中;c<<> c>中中c>b ca__,c c,cbb;1:c<;<>>中
+中bb>a;c中bb c>a_aa;;中bb>a
+a|bc_ab;ca|bc_a cb ca|a|bc c_ab;;a|bc_ab
+<a<aa|cb;c<a< ca ca|c cbacb;;<a<aa|cb
+>;c<,c>,c|>;1:c<;>
+ca>b<;ccca,c c c>b,c<ca c> r中ab cb,cb_a>ca,c>c ca,c,c>;1:cc;ca>b<
+aca,ab|<;c_a cb| c<;1:c_;ab|<
+c中<,aa>abb|,a<a>,aa>abb;cc;2:cc;
+中c中>a_>;c中 cc,c中|ab>b tb| ca中c中c中 c r中a,c>,ca中 ra|,cc c中>,ca中 c|;2:c中c中|ab>b 3:tb| 4:ca中c 6:c中c中 6:r中a 6:c> 6:ca 7:c中 7:ra| 7:cc 8:c中> 8:ca 9:c中|;
+a,c<bbba,c<bbba,bba;c cc,c< c cbbba;;c<bbba
+_a_>_c,>__;ca;1:ca;
+abb>;ca,cbb,rbba c cbab;1:cabb 1:rbba 3:cb 4:cab;
+<中;c<a中 c||,c> c_ c中<>,cb cb> cb_b c< c c中a;1:c<a中 2:c|| 2:c> 3:c_ 4:c中<> 4:cb 5:cb> 6:cb_b;<中
+bbb,<bbbaa;c<bb<bb cbaabb< c c cb,cb cb cabb,c< cb,cb,c c cba;1:c<bb;<bbbaa
+<_中,_;c<,c< cb c_ c<;1:c< 2:c<b;_
+_ca,>a_c;c_c|a>>,ca_> c,ca_c,cb ca,c c_ cc ca,c|a,ca<;1:c_c|a> 1:c>a_;>a_c
+ba中,ba,aacb|,ba中>|;caa中,c>,c|bb caba中>|;1:caa中 1:c> 1:c|b;ba
+><;c>b>;1:c>b 2:c>;
+>a;c c> c_b,c中>>,c>a c>ab cb;3:c>_b 3:c中> 3:c>;>a
+c__>,ba_,b;c< cbcb;1:c<;b
+b_中a,b_cc,a,b_;cb|b c_ cc cc<,c>b cb;1:cb|;b_
+a>a_;ca>a中_b ca,ca c> ca_a,c> ca_ba;1:ca>a中_b 2:ca;a>a_
+a__中>,中|;caa_ ca,c_,c<b c中 caa_>中|;1:ca 2:ca_ 2:ca_<b 4:c中aa_>;中|
+a_<_b,bbb<_;c cbb cbbb ca< ca c,c,r_<| c cb_ c> ca_<_b;3:cbb 4:cbbba< 6:ca 6:r_<| 8:cb_ 9:c>;a_<_b
+c|<a中,aa_><;ca,c ca,c c,c,c_c|<a中;3:caa_;c|<a中
+a<,bab><,ab><;cb ca cb>< ca cb<aaa<;;bab><
+a<>_;ca,c<,c> rbc,c_ab,raba;2:ca<> 2:rbc 2:c_ab 2:raba;
+b<ab|b>;cb<a,cb,c|b> cb c<,cab| c cb>b,c< ca cb|b c__ ca,cb<a cb|;;b<ab|b>
+><c中,abcc<bb;cba,c|aa cbcc<bb c> c<c中abc,cc c<b cb cabc cc< cb cbbb c>a cb ccc<b;1:cb 1:ca|a;abcc<bb
+bc<bb,bc<bb,<bb;c| c< c,r中 cb,rb>< c c cc c,c,c<b c,c,c cbbc c< c cb rcc,c c>b t中,c c,c,cb cc<,tba<;1:c| 3:c< 3:r中 4:cb 4:rb>< 7:cc;<bb
+ca<c_c;c中 c c< cb,c<,c_a;1:c中 3:c< 4:cb 4:c< 4:c_a;
+ac|aca,a_|,ac|acac,<b>_;cac cc<ba_|;2:cacc<b;a_|
+a<baa;cc,cb ca<b,caa;1:cc 1:cb;a<baa
+b>中ac_,b>中ac_,c_,a中__b;ca中_ cb;2:ca中_ 3:cb;
+>ab|;c>a c>ab c c>>a>a;2:c>a 4:c>ab>>a 5:c>a;
+<bbaa,>ab>,ba;c|>b cc,c>ab c<bb caacc;1:c|> 2:cbc 3:c>ab;<bbaa
+c<bb||,中中aa,c<bb||中>,|;ca|c||c,c<b,cb||b中b c中 c,ca;1:ca;|
+a>_,_aba;ca>;2:ca>;
+|<,>b>,|a<<,|<;caa_中|> ca c|,c c|,cbba t中| cb,c_;1:caa_中| 2:c>a 4:c| 4:c|bba 5:t中| 6:cb 6:c_;
+>|b中;c,cb,ca中;1:cb 1:ca中;
+<,<><cabb,<,bbb;cb,c| c ccc,cc cc,c中;1:cb| 3:ccc 3:cc 4:cc 4:c中;
+ac,>_中bb;c c> ca> c_中aaa<,c rac<,c|_b|a;3:c>a 4:c>_中aaa< 5:rac< 5:c|_b| 6:ca;
+b中,bac|<,b中a<ba;;;
+b中c;c,c_a>bb中 c,ccb中cb中;1:c_a>b;b中c
+<|,<|>,b>c;cbb>中cb cb<b,cb t中< cb中a c_,rc|中;1:cbb>中c 2:cbb< 2:cb 3:cb 3:t中< 4:cb中a 5:c_ 5:rc|中;
+ba,bb中b<<;c,cb,c cb中b<bb cbbb中;2:cbb中b< 3:cbbb 4:cbb中;
+a中|_<;ca中| c_ cb_ c|a中,c c|_< ca,c中 c|_<,c,c ca中|,c_,ca;3:ca中|_b_ 4:c|;a中|_<
+_,a>ba,b,>中a;ca,c c中 cc c c<,cba,c> cba>a>b,ca cb,tb c c cb|;2:ca中 3:cc 5:c<;b
+中bb>|,<,中<中<,a中|;c中 cb cb>|;;中bb>|
+a中bc;cb c<a cb_;1:cb 2:c< 3:cab_;
+cb中,cb中,cb中,cb中;cc cb中;;cb中
+a<a|c;ca<a_中| c<< ca<a,c|c,ca ca<,ca;1:ca<a_中| 2:c<<;a<a|c
+b,>b,cb中;ca中cab中,c|bb;1:ca中ca;b
+><cc,ba>b,c_中,b;cba,rba,c>bc c_中 cb c cb中;;b
+b>|b<a_,b>|b<a,b>|b<a_;cb>|b<b c>|b c c,c<a c_中<b>|,c,cb<a;1:cb>|b<;b>|b<a
+|中b><ab,|,a,<|_c;c|,c中b> c|<,c|,c_ cc,cac,c|;;|
+<<<a;c|bab<a r<,c中 ta中,cb,c|< c<<,c<a;1:c|bab<a 2:r< 2:c中 3:ta中 3:cb 3:c| 4:c<;<<<a
+>bb;cbbc,ca;1:cbbc 1:ca;
+c;c>b c_> ca,cb;1:c>b 2:c_> 3:ca 3:cb;
+><>;cb,caa,c c>><,c>,ca_;1:cb 1:caa 2:c>;><>
+_aaa;c_,c,c caa_a_a ca,c<>bb_< c,cc ca;2:c_aa_a 3:c_aa<>bb_< 4:cc 5:ca;
+>c_ba,>c_ba_b,>c_ba,_ca;c| c> cc,c_,cb ca,c>c_>;1:c|;>c_ba
+<cac,>__a,|中,ac中;c>,cac;1:c> 2:cac;
+<ab,<abb,|c中;cb,c中c|c|c c< cc|<<;1:cb 1:c中c|c 2:c|c 3:c<c|< 4:c<;
+中a_,ba,a_a<;c中><_b;1:c中><_ 2:cb;
+a|,bbba|a;cb cb cb ca|a;;bbba|a
+bbaac>;cbba,cac> c cb,ca|_<ab ccbbbac,cac,cb;;bbaac>
+bcaba;c,cbc,ca c,cba|,c> c c>bbcab cab,ccab ca;;bcaba
+中,>中ca,中b;c,c_中;1:c_;中
+_<<中;c,c_<a c c_<>_<< c,c c中 c,c_<_ c<,cca;1:c_<a 3:c_<>;_<<中
+a_aa,|,|b中;cbb;1:cbb;
+a|;ca|,r|aa;;a|
+中>aa;c中 c>aa cbbbc>>,c>;;中>aa
+>|<;ca<b>;1:ca<b 2:c>;
+中_|;c<b|;1:c<b|;
+<中c_b;c< c中c_,cb;;<中c_b
+中>a,中>aab,中>;c中>中>;;中>
+ca;cb,cc c中<b_ba t| cacac;1:cb 2:cc中<b_ba 3:t| 4:ca;ca
+bb|ac_aa,b<中,bb|;c ca| c_|_ab<,c_,cb c cb<中;2:ca| 3:c_|_a 3:cb<_ 5:cb;b<中
+cab<,a,a<;ca,c中_,c| cac ca;;a
+>中c>c,|,中c>c,>中c>c;c>中c_ab cc;1:c>中c_ab 2:cc;
+<|bbb,c<|bbb,c<|bbb;cc< c c|b c cbbc c中;;c<|bbb
+<__,|<,_,_;c< c__|,ca,c中|;;<__
+b_,>|a,>|a,<baa;ccbb raa c_,c c| c<b cb中,r<>a;1:ccb 2:cb 2:raa 3:c_ 4:c| 6:c<bb中 6:r<>a;
+中<>ab,a>b,bac>>;c,caa>中<中,c<> ca_c,caabb>;1:caa>中< 2:c中<>a_c 2:caabb>;
+<aab,a_,<aa_,<aaa中;c>|_<a< ca c< ca< caa;1:c>|_<a 3:c<a 4:c<a 6:c<aa;
+中,中aa,中aa|a;c中中aa中;;中
+_aa,>中_|,bbbac中<;c>中 c_,c|> c_,c>ab_>;;>中_|
+中a中a|ba>,中a;cb<<a_| ccb;1:cb<<a_| 2:ccb;
+|;c| c,cb_c c| ca;;|
+|aa|;cb中cbb| ca ca| c>|aa|a,ca;1:cb中cbb;|aa|
+aac||;ca,ca,ca cc|| caac c| c|;1:ca;aac||
+a_,中<><a_;c中 c,c,cabb;2:c中abb;
+cbbc>;c,ccb cbccbbc c>cb,c,cbc> cc c_;2:ccbbc;cbbc>
+中a,中ab;c中b中a中a c,c中 c中;1:c中b;中a
+中a中b<;c,c中a中b;2:c中a中b;
+_|,_||b;c|,ca中 c,c_ cbbb_<c,c c中;1:c| 1:ca中 3:c_bbb_<c 4:c中;
+c<|;cc c c< c c|<b c c>ba<ca;;c<|
+_中中_;c_ c中 c,c中 c_ ca_中中__,c中中_中中_,ta|| c_中中_ba r|><;;_中中_
+>ab,>ab,>abb>,>a;ca,c<a;1:ca 1:c<a;
+ba中a中;c_<,ca;1:c_< 1:ca;
+c<|a;cc<|,ca;;c<|a
+_ac;c| c,ca__a_c,c_;1:c| 2:ca__a_c 3:c_;
+a中a,<a_中a;c_<bb<b;1:c_<bb<b;
+<;c,c cbb> raa c<<b,c,c c|> c> c<_<<a_;2:cbb> 3:raa;<
+|c,<|b>中a;c<|< c|<|bbb,c> c< ca;1:c<| 2:c<|<|bbb 2:c> 4:c<a;
+>c;c中c c>,c>c;1:c中c 2:c>;>c
+>c中,<ab|_cb,ba;ca cbb>b>b c<aa;1:ca 2:cbb>b> 3:cb<aa;
+a中;caa中cba,c,c中 c|a;1:ca;a中
+<><,<ca_>;c<> c<b|_<c ca c_,c><,c>< c,c<ca_>;;<><
+中bbb;c,rba cbb<,cb;1:rba 2:cbb< 2:cb;
+b中;cab c c中,cb;1:ca;b中
+ba>,中中b,a>;cb ca>;;ba>
+<中acb;c<中acb<,c中;;<中acb
+cb,ccb,cc,ccba_;ccc|a|c ca中;;cc
+cab;c_a< c中 c中 c中bb cc,caac|a;1:c_a< 2:c中 3:c中 4:c中bb 5:ccaac|a;
+c_ab,c_,c_|b,a;c,rb,c中a cc中b c cb;1:rb 1:c中;a
+ba;c|_ c c|b cab,c|,cb;1:c|_ 3:c|;ba
+_ab,_ab<a,_ab,_ab;c c_| c>_c,c cb c<;2:c_| 3:c>_c 4:cb 5:c<;
+a,ac<a;ca,cc<a ca,c,c cc ca;;a
+_b|a|<;;;
+b,bc中,ab,ca;cbbacab,caa,ca;;b
+b,|>中b;c,c| c>中b c|>,c,c中 cb|<,ccc<,c中 c中;;|>中b
+_a,_a_|中|,_|;c c_ c中_ ca c c,c_|,c中 c|b>_;3:c_中;_a
+<<_;c|,c< c<;1:c| 3:c<<;
+中>>b,_;cb<c中>> cb cc rba<,c<,c>a| ra;1:cb<c;中>>b
+<;c<<,c_b c中a;;<
+<c|,a<_,bb|>>a,bb|>>a;c_bb,c|>|bb|,c>中;1:c_ 1:cbb|>| 1:cbb|>中;
+b|中,bb>>a,bb>>a;cbb c>>c c<中 c__a,cb,cb|;2:cbb>>c 3:c<中 4:c__a 4:cb 5:cb|;
+|caa_,a<;ca,ca,cc cc c中 c>|;1:ca 1:cac 2:cc 3:c中 4:c> 5:c|;
+|c|>ac;c_,ca,cb;1:c_ 1:ca 1:cb;
+_中b,|bc<c>b,|bc<c;cb_中,cb_ c_中_中|b cc<c,r>a c,c,c>bb ca c_;1:cb;_中b
+ab_ba>,ab_ba>,b|;c|ab_ba c中bb|b;1:c| 2:cab_ba中b;b|
+中c,ca中_b,a>;cca中 c,c_,cc ca中_bbb c中 cc cc>,c<;2:cca中_;ca中_b
+><,><b<,a_;ca_;;a_
+中a>>;c中,c,c中 ca>> c中a,c<|中a;1:c中;中a>>
+>中_<,<b中_b,中中;cb c< c|__<中|,ca>b;1:cb 3:c<|__<中| 3:ca>b;
+>ab_c,>ab_c<b;c,rb<,c c_c> c c>,ca cb_> ca,cb cb,cb,cab>_|_ c_;1:rb< 2:c_c 4:c> 5:c>ab_ 7:c>abb 7:cb 7:cab>_|_ 8:c_;
+cb,bbc>;c_;1:c_;
+b,>>b<<,b中;cb中 ca>,cc cb,c中;;b
+|中,b><<;cb cc|,c中|;2:cbc;|中
+a,|中_bc,a|ba;c| c中 ca,c<b c c c c c,c,c中 c_中a,ca c_,cbb> c c_ ca_;3:c|中;a
+cb>;cccb>cb c c>cb,cc;1:cc;cb>
+__bc;c_,c,ta c>___|_ c_b;1:c_ 1:ta 2:c>___| 4:c__b;
+a中,|ab中;c|<;1:c|<;
+caa;ca< c_ c,cb;1:ca< 2:c_ 3:cb;
+_b|a<中;c< c>> c>_b,c| ca<_b|a,c,c_b t中ab c|;1:c< 2:c>> 3:c> 4:c_b|a< 4:c_b|a 5:c_b 5:t中ab 6:c|;
+b<_|>cbb,b<_|>c_a;caa c,ccb,cb< cb< c_|>cbb cb<_|>c,c_b< c_|>;1:caa 2:cc 2:cb 3:cb<;b<_|>cbb
+cb中b,cb中;ca,cacb;1:ca 1:ca 2:ccb;
+|_,<b,|_>;c| c_>>|aa c<,c_ cc c ccb c>b;;|_
+_>中b,b|acb;c_>中b_>,c中,cb c_>;;_>中b
+b中,ca_ca<,ca_ca<b;cc<中>ca c_,cca,c<c ca c_ca,c<ca c_,cca< ca>;1:cc<中>;ca_ca<
+cbb,>;cab_,cb__ caa|,cb ca;1:cab_ 1:cb__ 2:caa| 2:cb 3:ca;
+aab<,>;ca,c_ cb,c>a_|ba cab<;1:ca_ 2:cb;>
+||b,<中|_b,>|c>,>|c<;cb;1:cb;
+>a中中>a;c>a中中>a c> c ca中中>>a,c中中;;>a中中>a
+ca_a,ca_ab,ca_a;c,c|c,cca<>;1:c| 1:ccca<>;
+_a,ba,_a;cb,c,c_;1:cb 2:c_;
+ab;c中>;1:c中>;
+c|;c中,c cc,c|,c c>c|<中c c c|;1:c中;c|
+c<c中中,ab|;c c|c<a;2:c|c< 3:ca;
+<;c<;;<
+|ba,|bab,b中,|babb中;c|| cb ca|,cbab,c cb,c中;1:c|;|ba
+><;c> c>> cac cb,c|>a;2:c>> 3:c>ac 4:cb 4:c|>a;
+中,a中a<c,||,a中<;c| c中,cc c ca ca ccb,c ca;2:c|;中
+<_;c中<b c__> c_,c<_;1:c中<b 2:c__> 3:c_;<_
+aa|b_,ab<,ab<,a;ca;;a
+>a>a,>a>a_,>a>a_;c>a,c c> c>>a,t_中 c>,ca>a,c_> ca>a>a>,ca> rb,ca c_>a,c>,ca;3:c>a>> 3:c>a 3:t_中;>a>a
+bb|<_;c cb>a cbb ca cb c>|bbb| c<_;2:cb>a 4:cbba 6:cb>|b;bb|<_
+中中,|>|;c中 c|a ccbba;2:c中|a 3:ccbba;
+b,b_cb,c,aa>|;cb<b中b_;;b
+_<<ba,_,a_;c_ c__;;_
+b>><_b,b_,b>><_b,b>><;cb<,cbb>,c c>,c<_,cb<<b;1:cb< 1:cb;b>><
+c<_中中a,c<_中中a;c t_a cc<_中中a,ra cc<_中中a;2:t_a;c<_中中a
+<ac,<;c< c> c<,c_c;;<
+b>_ac<c,bb_中;c cb c>_ cb,c,cbb c,c_,cb c>bb c_ c中;4:cb>_ 4:cb 5:cbb_ 6:cb>;bb_中
+|c<,|a,ab_b,|;cb,cb,cc|ab_中 c> c_|,cc<,c|;1:cb 1:cb 1:cc;|a
+|<中;c| cbb||;2:c|bb| 3:c|;
+|aa_,|aa_中a;c| caa c<b<;3:c|aa<b<;
+aab,<a|,bb;c c,caa,caaba|;2:caa;aab
+b中|b;c_;1:c_;
+中;c中;;中
+ab_aca中,>a>b;c>,ca> cb;;>a>b
+bc>,中<_中,_cac,a中;c中 c<;3:c中<;
+bc>aa,bc>a<,bc>a|,bc>a;cbb,ccb ca_<|_b cc,c>,ca<;1:cb 1:cbc 2:cba_<|_;bc>a<
+a,ac,|中c;ca| c中;;a
+__,__,__,__;c| c___ c_b;1:c|;__
+_,_b中,>中,baa;cb,cc c_bcac中 cba|;1:cbc;_
+_aa_|>>c,_aa_|>|<,>;c_aa t中a,c_| t_,c>|< c<>中 c>,c_,t<a ca>bb_a,ca c_<|;2:c_aa 2:t中a 2:c_| 3:t_;>
+aaabab;caaabab cc>>>|b caa,cababaa,caba cb,caaabab,ca ca caba;;aaabab
+>,中>;c cb c||bbb| c中 c c>;2:cb 3:c||bbb|;中>
+_,中,aacc中_,_>a<;c> rbb,c c>_ c c>a<;1:c> 2:rbb 3:c>;_
+ca,a;c|_;1:c|_;
+>b|中|>;c ca中a cc>b|中|,c> c>>b|中| c>;2:ca中a 3:cc;>b|中|>
+ab<;ca c,c c,cb c<aaab<;;ab<
+||<b;c| c|||<b;2:c||;||<b
+||<;c| c中>;2:c|中>;
+<;c,c| cbb> r> c_ c c>><a>< ccc<<|;1:c| 2:cbb> 3:r> 4:c_ 6:c>>;<
+_|a;c__ c c|a;1:c_;_|a
+a<<cac,a<<c,中,a<<c;c_a<,c<c ca,ccba c中_aa中c;1:c_;a<<c
+<<;;;
+b;ccbbbb;1:cc;b
+>ca;c中b cc cb>ca>c caab>ca c> cc;1:c中b 2:cc 3:cb;>ca
+中中caa,中中c;c中中;2:c中中;
+<>,|<>,|<>;ca ca_a;1:ca 2:ca_a;
+||a,b<,||b;c|| ca|中;;||a
+ab|c,<b;c,cab,t_<中 ca,cab| rb_ c c中;1:cab 1:t_<中 2:ca 3:cab| 3:rb_ 5:c中;
+c||b;c_中 c>,c<,c c cc,c| c c|bc|<|,ca c cca;1:c_中 2:c> 2:c<;c||b
+ab>中中;cab>中中a,cb ca c_a|cb;;ab>中中
+a<;cb,ca,c<a<;1:cb;a<
+_c,b><cb>>中,b><cb>;ca,cab,c><cb>> c c中b|ba;1:ca 1:ca;b><cb>
+a,a;ca c>_;;a
+ab;ca cab>,cc,ca>a cb,cab cc,c,c|;2:ca;ab
+_b中aab,_b中aab,_b,_b中aab;c,c_ cb中;;_b
+aab;c,c|,cba cc_,cba cb_a;1:c| 1:cb 2:cac_ 2:cb 3:cab_ 4:ca;
+c|_b_,ab|,c|_;c|a< r_ cc| c_,cb__ cc c| c_ cb;1:c|a< 2:r_;c|_
+_|中>中a;c_ c|,c中 c>中a c_|中 c> c,c中a c_| c_|中_|中 c> c中 c ca_ c|中>中_|,c_;;_|中>中a
+bb_b,bb,b;c< cb_,c,cbbb c cb c_;1:c<;b
+_中|<a;ca_c cb<b_中| c<<中<>> ca,cc,c c中 c,c,rb c<;1:ca_c 2:cb<b 3:c_中|<<中<>> 4:ca 4:cc 5:c中 6:rb 7:c<;
+|<abb,<|;c<,c<c c<;1:c<<c 3:c<;
+>,中;cbc;1:cbc;
+bb,<b_,>_,a<acbb中<;cbc cba;1:cbc 2:cb 3:ca;
+>_>,<aa;c_bb,c> c_>_,c>b_ c>,c< c,cc中cbb<;1:c_bb;>_>
+c>b,abc>b_b,abc>b,>b;c<;1:c<;
+|>,>;c<a|,c中_> cb;1:c<a 1:c|中_;>
+cab;cc,cb,cb>c ca cb_c cac c,ca cb;1:ccb 1:cb>;cab
+>;c c,c> c c,c c<;;>
+abc>b;ca cb,cabc,c>b t| c_bc t<a,cb;2:cab;abc>b
+>;c ca c<ba;2:ca 3:c<ba;
+中<<b;c中< c c<b中,c<<a<>>,c中<<;;中<<b
+a中ab;ca<b rbb中 cb,c中;1:ca<b 2:rbb中 3:cb 3:c中;
+b>cc;cb cb>c,cc cbb> cc,cc,c cb>,c,ccc;2:cb;b>cc
+a,b<acb;cb c<;3:cb<;
+a;;;
+cbca,<_,<_|中;cbac c中>;1:cba 2:cc中>;
+aa中;c caa,cb,cab;2:caab 2:cab;
+|,<,<<<;ccb c r_a,c,cb c< c< cb|,ca c中 t<>中;1:ccb 3:r_a 3:cb;<
+c<b,c<b;cb|c c<b,cac c<b|中;1:cb|;c<b
+_中_c;c_ c中__中__ c中 c_,c中,c_;2:c_中__中_ 4:c_中 5:c_中_;
+cb,|cb,bbca;ca;1:ca;
+中a>>ba;c,ca|ac中a c,c<,cb c ca;1:ca|ac 2:c中a< 2:cb 4:ca;
+>aab;cb>aab;1:cb;>aab
+b中_中c,b中_中c|b,b中_;c c<,c,c cb caca;2:c< 4:cbaca;
+caa;cca ca cc ccc;;caa
+中a_;c中c< c中中<;1:c中c< 2:c中中<;
+中|b,_|,<<a|中;c_ c|;;_|
+中ca,c_;c中 cc中中,cc,ca;2:c中c中;中ca
+b中_中,_>ba,>ba,_>bab|;c c,cb c中>b,ca,cb;3:cb中;>ba
+c<||b,||b,b<,c<||b;cc>>||b,cb,c c<中中中;1:cc>>;||b
+bb|,bb|,bb|;cac<b;1:cac< 2:cb;
+a_;cbbb cb ca中<c;1:cbbb 2:cb 3:ca中<c;
+|b<,>|<,>|,>|<;ca>|,tbb c<|,cb>|,c c< cbb_ c|,c|,cb r_> c<a,c|ab t中;1:ca;>|
+a中;c中 cba_a中a,c,c ca><|<a c中;1:c中 2:cba_;a中
+bbabb;cb cb;3:cbb;
+中c,a_ca,b中中_,b中中;cb<| c,c|<,c_ c> c中,c>,r>;1:cb<| 2:c|< 2:c_ 3:c> 4:c中> 4:r>;
+c<>;ccbbbb<,cc,cc cc<>c;1:ccbbbb< 1:cc 2:cc;c<>
+>c;c>c>>c;;>c
+<中,<,a<中<<,a<中<<;c ca,c< ca<中<<a,c< c,c中 c< t中b c<;2:ca;<
+c|>_ab_;cc| c> c_,c ca cb,c,c_c c|,c,c c> c_ ca,c,cb_;;c|>_ab_
+<中,abbb;cab;2:cab;
+cc;ccc|,c cccc_ca,cc,cb|<;;cc
+a<,中ca;c ca;3:ca;
+a;c cb>c;2:cb>c;
+aaca;ca,c ca,c> c c_,caa ca raa> caca,ca c c中;2:caa> 4:c_ 5:ca 6:caa 6:raa> 7:cac 9:caa中;
+ba,ab_,ba;cab_aa中,cb_,c<;;ab_
+aac|中c,_<cc<;c_<c,cc<aaca c c,ca,cc c|_<cc<,c_<,cc ccaa;;_<cc<
+b中b>c;cc,cb c c中;1:cc 4:cb中;
+中>a<;c> c,cbba c中>中>中中,c>,ca c<_ c,c中>中>a< c_a;1:c> 2:cbba 3:c中>中>中;中>a<
+ba中|;cba中|;;ba中|
+中bbc,ab,b<>c;cb< c,c c c,tc c> cc,cb< ca_ cac,cc,cab r< c<,c>c,t>>;4:cb< 4:tc 5:c> 6:cc 7:cb<a_ 8:cac 8:cc;ab
+>c中a|,>c中,>c中|;c c_ c中c>,c c cc c中,ca,c< cc>c,c,c中a c c||中>;2:c_ 3:c中c;>c中
+aa,_a中,>ab,a中中<;c cb,c,c c中a>a>a cb ca| c>< c,c_;2:cb 3:c中a>a;>ab
+b<中,<b,<;c< c<>a<;;<
+bc_,b;cb cb cbb c| cb c,cc cbc;;b
+中,a;c c中,cabc>b中;;中
+_,>_cb,b>|_,b>|_;c,cbc,cb<c caca cb|b中_> c,cca c>;1:cbc 1:cb<c 2:caca 3:cb|b中;_
+中ab,|a;c|;2:c|;
+_;c_c中,c,c___ c c|;;_
+aa_bc,>中;ca;2:ca;
+<;;;
+a<;ca,c<,ca cb;;a<
+|,b|,b|;cbabb|;1:cbab;b|
+b|b_,b|b_ab,b|b_bb,b|b_;cb| c,c c cb|b,c_<> c,ca c_;4:cb|;b|b_
+cbbbb|;ccb cb,cb,cb c|c,cbbbb|c cbbbcbb cbb|cbb,cb,cba ccb,cbbb;;cbbbb|
+a><b<;c,ca>,c<b< ca ta c><b ca,c>,c c c<b<,ca c>;;a><b<
+<>,>_c,c;c>_;2:c>_;
+|a>,|>;c|a>;;|a>
+b,bbabb,bbab,bbab;;;
+a中bb,a,aa>;cc c| c c c|_;1:cc 2:c| 5:c|_;
+cac中|;cca,c,cc中 c,c|cacac cc,c,cac中 c,c|c;;cac中|
+a,<;c<>|<ac,c,c ta|c,c>中,c| caa>;;<
+>中,>中<,ab>_,bc;cbcb c> cab;;bc
+c<<b中_b_,abb;cc< c,c c<b;4:cc<<b;
+|中,|中|>>,>,|中|>>中<;c<bb tb|中 c> t_,c|,c| ta>a c中,tbab;1:c<bb 2:tb|中;>
+|_,|_;c<c,c|__ca|;1:c<c;|_
+a><>,_|a<c;c,c< ca>,ca>< c>;1:c< 2:ca>;a><>
+_<ab中__,_<ab中_,a_|;cb_c c,c c_>>中>> ca>,c_ cba;1:cb_c 3:c_>>中>> 4:ca> 5:c_b 6:ca;
+b,bba;cb cba<;;b
+<a>中c,><a>中c,><a>中c,c<中a;ca> ca,ca> cc> c<;1:ca 2:c>a 2:ca 3:c>c 5:c><;
+a>a,_aba,a>a_a;ca,ca>a;1:ca;a>a
+a>,a>>b_,a>>;ca,ca>,c>a>>c> ca> c c>b_a;1:ca;a>
+b;cb cab c,c>,c中中;;b
+中,c中b中,b中,<;cb;2:cb;
+>_|,>_,>_b;cb>b c中,cb_>_;1:cb>b 2:c中 2:cb_;>_
+abc,<>b,<a;c<>b,c<>,cb;;<>b
+b|中|ab;cb| cb|中|ab cb中>,c>;2:cb|;b|中|ab
+中<<;c中,c<,c<a cc,c>b_,ca中< c<;;中<<
+>中<,>中<中,>中,>中;c_ c c>中>中<中 c>中 c<> c>;1:c_;>中
+<>a><,<,c中c_;c中b_,c|,c c c中,cc,ca cb<<;1:c中b_ 1:c| 3:c中 3:cca 4:cb;<
+中a,<<中,aa|,中a<<中<a;c中a<<中< c ca,c c<<_中a< c<中a<<中 c< c,ca;;中a
+aab,>_中,>_中,ac>;c c c中>ab中a cc c>a;3:c中>ab中;ac>
+_;c___ ra中中,ca;;_
+中中>中|中;cba_,c中,c中 c中,c>中| c中 c中a,c c|中,c中中中 c> c c中中>;1:cba_ 2:c中;中中>中|中
+ab>bba|,b;c_ c c><c<b_ c c< cab c> cb cba| c中 c<< cb;1:c_ 3:c><c<;b
+中b;c中,ra,cb_ c中 c,c c中;1:c中 1:ra 1:cb_ 4:c中 5:c中;
+|b,|b<>,|b<,><;c c>;3:c>;
+中中,>,中<;cca c中,c,c中 c cb,c,cc> c|b,c| c中<;1:cca;中中
+ca_|>;c cc ca c_ca,c_ c|ca_|;4:cca_ 5:cca_| 6:cca_|;
+aa,bab<,aaa>a|b,aaa>a;caaa ca c_<,c<c;;aa
+bb>_;ca|bb>_,c<;1:ca|;bb>_
+>中;c_bc c<>中a>中 c_,t<b ca_;1:c_bc 2:c<;>中
+<<_baa<;c<,c<_ cb c c<,c<_,cb c,ca ca< c<<_baa c<,c<_,c cbaa<<<,c_<<,c_baa<>;4:c<<_b;<<_baa<
+中;c_b<,c中中|cb;1:c_b<;中
+a<<;ca<<a<a,t>b>,c< c<a< c<>;;a<<
+a,c|;cc|,c_ ca中;;c|
+<;c<b<<;;<
+<a;c<,ca;;<a
+|a;caa c>,c|a,c中ac ca>,c| cb c|;1:caa 2:c>;|a
+<a<>;c<a<a<> c<<a<;1:c<a;<a<>
+<c,<c中,<c中,<c中;c,tb c<c;1:tb;<c
+<b<<c,b<<c;c,c中> c> c|,c c<,c cb<a cb;1:c中> 2:c> 3:c| 5:c<b<a 7:cb;
+bb>c,|_a;c<,ca|_,c ca c|,c|_a;1:c< 1:ca;|_a
+aba_;cabaaba,c_;1:caba;aba_
+|>b_,<,c;c<,cc,c_ c|>,cb;;<
+__|,_cb>>;c| c,cb中_,c_|_cb> c>中 c|a c<c_cb_ c_|;1:c| 2:cb中;__|
+a,>|a;ca ca;;a
+_中c,_<>a<>,___;c,c_ c<;3:c_<;
+aa;ca c ca|;;aa
+|<<b;c|,c<,c<b>|<< c<a|>b_,c c| c< c|<<;;|<<b
+aa中;caaa,c_a<<ab cb;1:ca 1:caa_a<<ab 2:cb;
+>|中b>|;cb cb>|,cc<b c,c中,cb c|b< c c< cb;1:cb 2:cb 2:c>|c<b 3:c中 3:cb 4:c|b< 6:c< 7:cb;
+bc|;c_ c>中 rbaa c c,cbc|bc| cbc|;1:c_ 2:c>中 3:rbaa;bc|
+>><,>><,>><bb,<b_<;c> c><;;>><
+bba;cbba中<b cbbaba|;;bba
+c中|<,中|<,c中|<,|<;c|| c__b,r<,c|a<a_;1:c| 2:c|__b 2:r< 2:c|a<a_;
+bcb,bcb,bcbc,bc;cbcb cb;;bcb
+bc,aa中c,bc<,bc<;ca,c,cc cb_中bcb;1:cac 2:cb_中;bc
+c_|,abcc;ca ca,c|ab ccc>cc_;2:ca 2:ca|;abcc
+b_<,bab<,b_<a|,b_<a>中;c,c<b;1:c< 2:cb;
+_<>|>,_<>b中,中,_<>;c c中,c c ca|_<中>,c_;;中
+b_aa>b>,中_>;ca,ca|中 c_>中_>;1:ca 1:ca|;中_>
+中_b<,中_,_><a,中_;ca c中 cab cb_中_中中 c>中中_b<;1:ca 3:c中ab 4:cb_;中_
+中<,中<_>,中<_>|b,中<_>bb;c中<_,c>bb c中| c_中|中<_,c c>_<,ca,c c_中中,c中,c<;;中<
+|><<;c|,c,t| c,r中 c c><|><< c||><<| cc c中|;1:c| 1:t| 2:r中 4:c><;|><<
+中>;c中中;1:c中 2:c中;
+>a,_a<,_abb;c cba|,c_ab>a;2:cba| 2:c_ab;>a
+<a;cb;1:cb;
+<_,<_|ba,b,<_|;cb c< ca c中,cb c_< c_<_|ba;;b
+a<;caa<,ca;1:ca;a<
+bb中<,>>b<a;c,ca>ba;1:ca>ba;
+b>_;cbb c> cb>c,cc_ c中 c,cb>_,c c c,cb,c> c_;1:cb 3:cb>b>c 3:cc_ 4:c中;b>_
+中a<b中,c<<,c<,c<<;c<,c,ca c| c>c c< c<;1:c< 1:ca 2:c| 3:c>;c<
+>b中abc;c< c>_a>>b t中aa c中,cab;1:c< 2:c>_a> 3:c>b 3:t中aa 4:c中 4:cab;
+a<a,<a,a;ca<<,cc|;;a
+中c<;c<a;1:c<a;
+__b|,__b||,__b|b<;ca中 c_ c|__b|_ c_b|__b t<_;1:ca中 3:c_|;__b|
+_ba;c_b_ c_ c c,cb;1:c_b 2:c_ 5:c_b;
+bbc,中b<b,<中,aca|;ca<|b中b c<,cba cc ca|;1:ca<|b;中b<b
+<ba;c c| c<,cc ta>c,c_b_,c< cba< cba;2:c| 3:c<c 4:ta>c 4:c_b_;<ba
+_|<b中b,<b中b;c<|><中< cb中 c_|< c,cb c c中b;1:c<|><中 3:c<b中;_|<b中b
+<a>__>,>a,_>;c_bb cc ca,ca c_;1:c_bb 2:cc 3:ca 3:ca 5:c_;
+b|_aca<b,b|_aca_,b|_aca;cb|b cb,cb t中_c c c,c中b,c|_aca< cb;1:cb| 2:cb 2:cb 3:cb 3:t中_c 5:c中;b|_aca
+|_c<abc;cc,c|a,c| c_ cc<,cab;1:cc 1:c|a 4:c|_c<ab;
+_,<b;c___c>c ca;;_
+中;;;
+aa_,|>_,cbb>,|>;c caa_ c|<,cbaa_|> ca_c,cb|,c c_中b;;aa_
+b_<b;cb c_ c< cb,cb,c_<bb_| ccb_<cb cb;;b_<b
+a<,a<,a<;ca,c<,ca c<;;a<
+中中bb_|,中中bb,c<<,b;c cb c中中,cbb_|_c c|中<;;b
+b>,a>中<_|c,a>中<_|,>中<_|;cb> c>,c中,c c<b c><,c_a;;b>
+a|,中|,中|aa,中<|;c t中aa cab c|,c中|<a中c,cb中<|bb ca,c>;2:t中aa 3:cab 4:c|;中|
+b;cb,c中|;;b
+||ba;c||,c,cb|b c>a c,c|;1:c||b|b 2:c>a 4:c|;
+>中c中;c|ab ca_c ca c_ c>中 cac r__,ca>中c;1:c|ab 2:ca_c 3:ca 4:c_ 6:c>中ac 7:r__ 7:ca 8:c>中c;
+|,a<,|cc中中a,中a;c<,ca<,cc c cc_中,cc> c> c|;1:c<;a<
+<a|ba中;cb||b;1:cb||b;
+c|,b,c|;c,cc中cc|< cc c|cc c|;1:cc中c;c|
+|,|a|,|ca中c,|;c|ca;;|
+中b<,中_;cb,caa> c c> c中 cb<;1:cb 1:caa> 3:c>;中b<
+>b,_|中<<,_|中<<>a;c_|中 c c_|中<<_ c|中< c c<|>,c cb;3:c_|中;_|中<<
+abb中,abb,abb中,abb中;cc|;1:cc|;
+||中;c,c||中中<a,c< c>>c,cba,ca;;||中
+b|,<<bb,<<bb,ab;c<<>|c;1:c<<>|c;
+cbb;c c c cc,ccb,ccbbcbb c ccb,cc cb cbc cbb;4:cc 4:ccb;cbb
+abb,abb,__a中a,c中;cb,c> c_ ca,cab,cabb;1:cb 1:c> 3:c_ 3:ca 3:cab;abb
+a<b;c>a< cba<b;1:c>;a<b
+>b;c c c,c>;4:c>;
+>c_|,>c_|,_<c;ccc_ c_> c< c,cc,ca c中c,c中中bbb>,cc;1:ccc 2:c__ 3:c>< 4:cc 4:ca 5:c中c 5:c中中bbb 6:c>c;
+<;c c<,c c>b< rcb,cbb rba cc< c<,r|<c;;<
+中,ba__|,c_ba,bb<_;caa_,c c中bb,c< c_;1:caa_;中
+_,_中|bb,|,b;cbba c中|;;b
+caa|ba,caa|ba,caa|ba,caa|ba;c|,cc caac ca,ca,c|b| cc中caa| c|b c<caa|b;1:c| 2:ccaa 3:ccaa|b| 4:cc中 5:ccaa||b 6:c< 7:ccaa|b;
+<|bcb,<|bcba;c|,c cc c cb;1:c| 2:cc 4:cb;
+|ba;c| cb c c|b|,c,cb|ba|;4:c|b|b 4:c|b;|ba
+b|a,b|a,bbc,b|a;cb中中,t|a;1:cb中中 1:t|a;
+ba_a;cb ca_a|a;;ba_a
+a中a|;cca c_|| c中 c中,cb,cabca中a c|;1:cc 2:ca_|| 3:c中 4:c中 4:cb 4:cabc;a中a|
+>中b|_<aa,中中c,>中b|_;c<,ca|中 c> c中b|>b>,c中 cb r中a;1:c< 1:ca| 2:c中 3:c>中b|>b 5:c>中b 5:r中a;
+中;c<c,c ca c|_c c中,c中,c中c中c;1:c<c 2:ca 3:c|_c;中
+_bc<_>|;c_ cba_;2:c_ba 3:c_;
+a>_;caa> r_ c_,caaaaa;1:ca 2:ca> 2:r_ 3:c_ 3:caaaa 4:ca;
+中c,_|bc|;c_a,c ca_ c_ c|b;1:c_a 2:ca 3:c_ 5:c_|b;
+b<a<c>_;cb,c<a<c>_ c cb< c,ca,c< c cc>_,c cb<a_中b c<;;b<a<c>_
+cbb,cbb,cbb;c ccbb r中a<;;cbb
+c<_中ba;cc c< c_ c中ba;;c<_中ba
+|中a,|_<b_|>,|cb,ca中;ca|,c| c|b> cca中;1:ca 1:c| 2:c||b>;ca中
+>a|c,a|c,>a|c;c tb< c中>;2:tb< 3:c中 4:c>;
+b<c|;c cb< cc|,cb<c c|;;b<c|
+b,b,a_|b,b;c,c,ca c,c,ca c c中b,cc>aa;2:ca 4:ca中;b
+<;cca<;1:cca;<
+b|中|,a|_baabb;c ca,c| c_baa;4:ca|_baa;
+a中_a<c_>;cb cb c< cbaa;1:cb 2:cb 3:c< 4:cba 5:ca;
+a中>bb;cc|>,c中aa,r_a< c>caaaa c中>b,cb;1:cc|> 1:c中a 1:ca 1:r_a< 2:c>caaa;a中>bb
+a中中,aa,>中||_;ca中 c中 ca中ab|b,c_ ccc>中>中,c||_;;a中中
+ba<a_中a;cba< ca_b ca<ab;2:cba<a_ 3:cba<a 4:cb;
+|c,|c,a|acb,<|<c;c|c ca;;|c
+>c>|中b;c c>c>,c|中b,c|;;>c>|中b
+_a,_a,c,_a;c_ c,ca_b c|<__;;_a
+|b|,<_;c|aab|< c_a c| cb< c,c_,c|;1:c|aab|;<_
+a|;c cb,c c|> c中,cac_;2:cb 3:c|> 4:c中 4:cac_;
+|_<;c c< c c c|,c,c| c_<;2:c< 5:c|;|_<
+_b,中_ac,aaaa中;c><,c,c中;1:c>< 2:c中;
+>a>;c>>a;1:c> 2:c>a;
+_b>b_a;ca_ cb<,c中,c| c c ca__;1:ca 2:c_b< 2:c中 2:c| 5:ca_ 6:c_;
+|bab;c|bb c,c中| ca c_| c|b ca c><|,c,r中< c t>a,cc,c|ba cb;1:c|bb 2:c中 3:c|a 4:c_ 5:c| 7:c|ba>< 7:c| 7:r中< 9:t>a 9:cc;|bab
+bb>ac;c<><,cb;1:c<>< 2:cb;
+c|ab|;c c cc|a<a_,c,cc c|ab|cc c|ab,c|c|,ca cb|;3:cc|a<a_;c|ab|
+_,<|<;c|;1:c|;
+bb_>,|aa,bb_>__c,<|a|;c< c||a;2:c<| 3:c|a;
+__>a中;c> cb c c<b__>a,c中;1:c> 2:cb 4:c<b;__>a中
+|><_>;cb,c|a,c c>,cb;1:cb 1:c|a 2:c> 2:cb;
+aca<;cbbb ca c| cc c<_baca cca<;1:cbbb 3:ca| 4:cc 5:c<_b 6:cac;aca<
+<,b;;;
+c;c c中a;2:c中a;
+cb<bb中;ccb<bb中,c>>aca中 c cc,cb<;;cb<bb中
+><,a,a<>,a<>cab;ca;;a
+aa>,<a|a,b;c<a c|a中 cb|<,ca c|a c<aa;;<a|a
+b;cb;;b
+b|,<aa,b_a;c<b_<aa,c cb cb_ c>a<;1:c<b_;<aa
+>,c|,>,>a;c,cc| c_| ca>a<;;c|
+a<b<<bb,a<b<<b,a<b<<bb,a<b<<b<;c ca<b c,c<<b,c< ca c< ca,ca,c<b<<b< ca<b,c<<b;;a<b<<b
+中>,中b|b,<||,中>中b;cc c c|c> c_,cc,c中 c>,c中;1:cc 3:c|c> 4:c_ 4:cc;中>
+_c;c_,cc;;_c
+中>b>a,中>b>a>b,中>b>a;c,c中>b,c> cc c_ c_;2:c中>b>c 3:c_ 4:c_;
+b<;cc< ca c中 c中,ca c,cc;1:cc< 2:ca 3:c中 4:c中 4:ca 5:cc;
+中,<a中中中,<a中中中,<a中中中;c,c<a c中中中<bb;;<a中中中
+_,b|,__a|c;c,cb_中 ca<| cbb cb|,c,cb|;1:cb;_
+ba,a,baa;c cb,c>中c c c cb c,cbb;2:cb>中c 6:cbb 7:cb;
+b,bc,中_|;cbbc;;b
+中中<b,中,><c中;;;
+>|>;c>b_b>> c|;1:c>b_b> 3:c>|;
+><|;cb<><|中 c>>< t| c| c><|>b< ca;1:cb<;><|
+caba,ca,ba,cabab;c>ca ccab;1:c>;ca
+<a|ab;cbbb ca<,c,c ca中,c<中中;1:cbbb 2:ca 3:c<a中 3:c<中中;
+c_,中c;ccc t中b>,c_中,raa c<a,c|c中 ra_,c,c cac;1:cc 2:cc 2:t中b> 2:c_ 2:c中 2:raa 3:c<a 3:c|c 4:c中 4:ra_ 5:ca 6:cc;
+aabc中,b_b,>c|,aabc中bcb;cac c<b,c中b c__bbaa,cbc中 cb ccb c_,c中 c ca_ c>b_ cb;1:cac 2:c< 2:cb中 3:cb__bb;aabc中
+>bba,>bba,>bb,>bba;cb| c>>,cbb> c cb,c>b cb>>,cb;1:cb| 2:c>;>bb
+||c,bb,bb||,bb||c;c| c|a caa c| cbb,cabb||c;2:c||a 3:caa 5:c|;bb
+a|;c,ca,ca| c中,ca;1:ca;a|
+_a>a;c|ba|>a c| cb,c<中__a;1:c|ba|>a 2:c| 3:cb 3:c<中_ 4:c_a;
+c>,__c中,bbc中;cc c c>,c cb c cbc中;;c>
+a>;ca_a ca<cb>a c>ac cb ca>;1:ca_ 2:caa<cb>;a>
+b<bca>,ba<;cb,c<,cbc_中|b c<a,c|,c c cc c,cb;1:cb<bc_中| 2:cb<a 2:c| 4:cc 6:cb;
+中|>;c中|><>a c_,c中|> raa;;中|>
+c;ca ca中ac>> c中<;1:ca 2:ca中a;c
+aac<b|a中,aac<b|b,aac<b|,>bbb;c<a cac< cb|bb中b,ca cac c<b| ca c中|ca;1:c<;aac<b|b
+b中>,b中>c_,_>,<b;cb中b中>b ra_ c cb c,c>;1:cb中;b中>
+中_a|b>|,中_a|b;cab_中_a c|_,cc中b;1:cab_ 2:c中_a|_ 2:cc中b;
+<b<,<b<>中;c<a<b<<,cb,c c c>>> c c_;1:c<a;<b<
+b|<<<a;cb,c c|;3:cb|;
+b<<<>c,b_ab,b<<<><_;cb<,c<<><_|,c_ cb,c<,c<< c> cc cb< c< c<> c<_,c>a;;b<<<><_
+|_bc,|_中a,>_;cc|_ cbc< cb ca>,c_;1:cc;|_bc
+_b,中;c中_;;中
+_中中a;c_,c中,c中a c cb|_ c中,c中a_ ca_中|b> c> c_中中;;_中中a
+a_c<_;ca,c_ca c_c<;1:ca_c 3:ca_c<;
+_中bbbc,ac中;c c_ c中bbbca c,c,c c_;;_中bbbc
+b;c| c cabb cb,cb cbc ccb;1:c| 3:ca;b
+b><aba>,b><a;cb;2:cb;
+<_,<_,<_,a|bb;c_,ca中<;1:c_ 1:ca中 2:c<;
+b<c_;c ccb<c_b c c<,cc c_中< c,c,cb ccb,c<,cca cc,c c>b;2:cc;b<c_
+|ba<;cac,c>b;1:cac 1:c>b;
+>a<|,|,>a<,>a<|;c>a c<,c|>a<>a c>a< c| cc,tb_ c<;;>a<
+b|<,ba|ab_c,a|;c c>中;2:c>中;
+|a,|ab<b|;c,c>|,ca>a c| c|a|a;1:c>;|a
+bb,>>_b;cb c_,rb,c< c,cbb,c<b cc;2:cb_ 2:rb 2:c<;bb
+<a_a,<a_,<a_a,<a_ac<;ca|c<a_ c<ab c_|b ca,cb c中 c< c,c,c c ca_ac<<;1:ca|c;<a_
+_>,_;c中,c cab cb c中 c_,c>;1:c中 2:cab 3:cb 4:c中;_
+a<c<|a中,a<c<|,a|;ca<c,c<a,c< c rab| cc c t<_b ca c,c<,cc c<| ca c<c<|;1:ca<c< 3:ca< 3:rab| 4:cc 6:t<_b;a<c<|
+<_;c<_ c|中|,c,c> c<_;;<_
+_b>aa_;c><< c_ c,cb>,ca_b c> ca ca c__ c cb>a ca,c_;1:c><< 3:c_b>a;_b>aa_
+_<|;c_b中,c c___<|_ c|a中_|;1:c_b中 2:c__;_<|
+cbcb_中>|;ccb ccbcb_中 c>|,c,c|<bbcb c ccb cc cb_中 c> c|;2:ccb;cbcb_中>|
+_b<;;;
+|c中aa;cc c| cc中a,ca,c| cc;1:cc;|c中aa
+a中|b;ca中a c中;1:ca中 3:ca中;
+_a中<>,_a;c cbb,c,cb ccb_ c cc>b_a中,c<>c>_c,cb;2:cbb 2:cb 3:ccb 5:c_c>b;_a
+__;c c_ t>c<,c_< t< cc__;3:c_ 3:t>c< 3:c_< 4:t< 5:cc;__
+b__c_;cb__c_b,c_ c__<a;;b__c_
+bbbbc_中,bbbbc,bbbbc;cb cbb cbcb cababbb cbcb,ca,ccbbbbb cbcbb;;bbbbc
+中中<c,<c;c,c<;2:c<;
+>a,<中,bc|中,<中_b;c ca<中_b_ c<cc;2:ca;<中
+<ccbb,a<|c,b>中中b,b;c<<c,c,cb>中中b;1:c< 1:c<c;b>中中b
+<a>ca;c<_b c<;1:c<_b 3:c<;
+<ab|a;ca c c,c<,c ca,cb,c< c ca cb|a c<ab|<a,cb c| c<<;1:ca 4:c<ab;<ab|a
+|_中bcb;cb,c<> c| c_中|_中;1:cb 1:c<> 3:c|_中 4:c|_中;
+|bc<;c|b|,ca<acac;1:c|b 1:c|a<acac;
+中,<中,中b;cab;1:cab;
+<aba;c<a,c,cba c<,ca<;;<aba
+<b|,c<,a>中中<|c>;c< cb<b ca,cb rb>a,cc,c中 c,cc,ca>中 c中 c< c|c c,c c>;2:c<b 3:c<b 3:cab 4:rb>a 4:cc中 5:cc;a>中中<|c>
+_,b,中ab>,<>a中;c,cc中ab>_;1:cc;中ab>
+|<b,|<bc|,c,中ab;c|>b;1:c|>b;
+b;caa c_< tba c>中;1:caa 2:c_< 3:tba 4:c>中;
+中|><|,中_,ba<_a;cb c,ca<_ba< c c,c_ab,ca c< c_a,c cc,ccc,cba< c_ab cba<_ab,ca c<;2:cba<_;ba<_a
+中aab;;;
+ba|>,b;cb;;b
+中中c中,b;c中 c中,c_>a,cb;2:c中中_>a;b
+aaaabba;cbb_aaa,caa c|,cb,cb ca;1:cbb_ 1:ca 2:caaaa| 2:cb 2:cb 4:ca;
+bb,bb;c,c,cb_中 cba<bbb c中,c>>_;1:cb_中 2:cba<;bb
+ab,abbc>c,|a中;cb,c> c,c中,c>中 c>,c,c c_;1:cb 1:c> 2:c中 2:c>中 3:c> 4:c_;
+|;ca,c>,cb c| cb,c中 cc||;1:ca 1:c> 1:cb;|
+_a,c_,ba,aba|;ca,c t>b,c<bc c中,c> caba c|,c,cb c|<,cbb t_aa,c> c<中 c|;2:ca 2:t>b 2:c<b 3:cc中 3:c> 4:ca;ba
+中__;c,c中;2:c中;
+<,<<;c| ca<b<<<;1:c| 2:ca;<
+_a中;c_a中 c_a;;_a中
+<中,ba;cb<b,ca c_a,c cbb<a>a;1:cb<;ba
+a_a,ab<,中ab<,中ab<b;c cc c< c中 ca cb<a cc中a|b_ cc中;2:cc 3:c<;中ab<
+bcb;c,cb cc cb;;bcb
+b,>b_>;cbc c>b,cb,c c c>b_,c>;;b
+a,_a,_a;c c_ c,c,ca c中 cb<b_>>,c_a;;_a
+|bba;c|bbac,t中|;;|bba
+<ac;c<,cac c c<,c_;;<ac
+>b,>a_;;;
+中a_a__;c>_ c<b中 c,c中 ca_ ca c_,c_ c c中,ca_a__中 c ca中a,c_a_,c_;1:c>_ 2:c<b 3:c中;中a_a__
+<,|<;c| c<<,cab cb c<,c|>;;|<
+>b,_,<a;c<a c| ca;;<a
+a中ca,a中cac_,b中bba;c,c cb c中bbab中 ta_b cb c,c中>;;b中bba
+a_,_,ab_b;ca cb ca,c cb_> cb>,ca cb c_b,c| c<|a;3:cab 4:cab;_
+ba|;cba|,c,c| c中c<aba,c_中中ba;;ba|
+|,b>,aa;c t中>c c cb;2:t中>c 5:cb;
+b>,ca<;c|_ c>|ca<;1:c|_ 2:c>|;ca<
+b|,|a|c,|a|c>b;ca|a|cb c|bca>< c_|a|c> cba;1:ca;|a|c
+ab,中b;ca,cbb中|c|,cb c<中,c,cb<|b<;;ab
+c_aaa;;;
+<c;c<<< ca;1:c<< 2:c<a;
+|_>_,|_,a<b;c|_>aa< ra c>>_ cb c<_;;|_
+>a<b,|<;c|>,ca|<||<,c|;1:c| 1:c>a;|<
+|中_b<<,|中_b,>>;c,c|中_,c_;1:c|中__;
+_中<,_中>;cba<;1:cba<;
+中|cb,|,|c|bc,|c|bc;c|c|,cb,cca c_ c| c cb;;|
+|bc>a_aa;c|,cbc> ca_ c caa| cbc>a|中,c|bc>a_ ca||_中;;|bc>a_aa
+b>,<中,中中;ca c_< r_|_,c,c<中中 c cab;1:ca 2:c_ 3:c< 3:r_|_;<中
+>ba;c,c中|c>bb c,cc,c c>>a;1:c中|c>bb 2:cc 3:c>>a;
+中b,ab<;cb,caa,c中中bab;1:cb 1:ca 1:ca中;中b
+<aca;c c<acab> c>中,c>c< cb_ cb c<;;<aca
+bab|;cba cb|bab|,cba cb;;bab|
+|中;c,c<< c< c||_,c|中|中;1:c<< 2:c< 3:c||_;|中
+b;cb,c_,r_> c中 ca>;;b
+a|_;ca| c_a|_;;a|_
+ab_|<<;cab_ c c|< ca cb_|,c<a,cb_| c<,c<;4:cab_|< 5:cab_|<;ab_|<<
+b<中,_c_a,aa中_b,aa中_bc;;;
+_,中ab中_;c>中>_ac,cb_| c|,c中a,ca中a cb c中_b,cc;1:c>中>;_
+a><c,cc,b中,cc中b<中;cac,cb ccccb_;1:ca 1:cc 2:cb;cc
+<>,<,|bb,<;c中a<,c><a,ca中 c中,c>,c中 c|,cbb;1:c中a;<
+a_,_,<ba中|<|,_b;c| cb,c<,c cb,caba,ca c_ cb c cb>a>c<,cba中|<|;1:c| 2:cb 3:c<bab 3:ca;a_
+ac中b>b,|b,ac;c|ac,c中,cb>b cac c中,c,cb> c cb ca>|>|;1:c|;ac
+>a|;c>a> c,cc,c<a> ca|中,cc ca<a,ca,c> ca|a;1:c>a 2:c>c 2:c<a;>a|
+中ac,aa;caa ca,c中 ca c>ba c|<;;aa
+b中|_,_>bc,中a;c c中,c,ca>中 cc;;中a
+c|;cc cc|;2:cc;c|
+|ab_,abc|b;c c|a cb_abab,cc| cb cabc c|bbb<| ca;;|ab_
+中b|,_b中,aa;c|_b c,c中__>_中 c>_b中aa;1:c|;_b中
+cb;ca,c|_,c> cb,cc;1:ca 1:c|_ 1:c> 2:cb 3:cc;
+>|中,>|中中,|中;c|中_>|中,c>|;;|中
+c>>cc<;cc>> ccc<c>> ccc,c<;;c>>cc<
+>,b>;cc,ta>c cba|_;1:cc 1:ta>c 2:cba|_;
+_acc;c_ac cc> cb c_c c_ac cc;;_acc
+c|>|,_b,|_中;c< c|中>c|b ca,ca| cb中 c_|;1:c< 2:c|中>c|b 3:ca 3:ca 4:c|b中 5:c_ 6:c|;
+a>>b<_b,a>>b<,aa_,a>>b<;ca>>b<_ cbaa cb,c c,cb中,c_a> c,c>b t中a_ cba rb,c>cc ca;;a>>b<
+中|>b>,_b_,中|,中|>b;c中<;1:c中<;
+aaca,|>a,|_<;ca中,c>|> c|_,c<,caac ca;1:ca中 1:c> 2:c|>;|_<
+ca|中_;cc c,ca,c|中_ca| c中 c_c,ca|中;;ca|中_
+bb;ca c_ c<a<abb ccb;1:ca 2:c_ 3:c<a<a;bb
+bb>a,<中,<中c;c<中cbb>,c,ca c<中<|bb,c> cab>,c cbb;;<中
+cb_>a|中>;cc,cb c_> r|中| c c t<c ca,c|中>,cb ccb c_;3:ccb_> 3:r|中| 6:t<c 7:ca 7:c|中> 7:cb 10:ccb_;
+_<a<中>中_;c> ca_< ca<,c中,c> ca_ab中| cb c_<a<中> c_< ca< c中>中_;1:c> 2:ca 4:c_<a<中>a_ab中| 5:cb 7:c_<a<中>;_<a<中>中_
+中;c<a;1:c<a;
+|b<b中b,|b<b中b,|,|b<b中;c|b< cb中,ta,c| c中b,c,c c,cbab ca|;;|
+b,a_ba,b<<>;ca|;1:ca|;
+a_c|_;ca_c cab,ca中b,c c,c<a_ cc c|_ c ca_c,c,c|_ ca c_c c| c c c_;2:ca_cab 2:ca中b 3:c<;a_c|_
+中c>,ac|c,ac|b<,ac|;cac|,cb,c<ac c,c|b<_<<,cbcc raa cac c| cac c||_ ca,tb,cbac c|;;ac|
+a><>a中,a><>a中;ca>< ca>,caba><< cb c>a,c,c>< c> ca中 caa;2:ca>< 2:ca>aba><< 3:cb 4:c>;a><>a中
+a>c,a>c_;c c>aa ca,c< c<;2:c>a 3:ca 3:ca< 4:c<;
+|中>|;ca_ cb|ac;1:ca_ 2:cb|ac;
+a_,b_<,_<|c,b_<|c中;cab_,c<|,cc中 ca cc>b<b_;1:ca;b_<
+_>,>,_>,bab_;c cb c cab;5:cbab;
+<<aa|;c< rba c<>b c>|c c< c,c< c< c<,c<<a,r_ ca<<a>;2:c< 2:rba 3:c<>b 4:c>|c 7:c< 8:c< 8:c<< 8:c<<a 8:r_ 9:ca<<a>;
+|a,|aba,|a中,|a;ca;1:ca;
+_中b,_中a中,_中a|;c_中a|中< c<>,c>a中 ca_中,ca中<;;_中a|
+>;c>| c,c,cb c,r>_< ca;;>
+中aba_b,中aba_;c中 cb中 cab ca中中中ab,c,ca_b c中ab,ca_,cb;2:c中b 4:c中aba中中;中aba_b
+中b<a,|a|c,|a|c;c中| ca| cc c_|a|c;1:c中;|a|c
+ccabb<;cc ccabbcc,ccca,t_|;2:cccabb 2:ccc 2:ccca 2:t_|;
+a<a>,a<a>>b,a<;ca< ca>> cb ca< ca,c,c>>_ ca ca< cab;;a<
+|_中a;;;
+b|>|ba<b;cb|>|_| ca|b|b> c中,rbca c,c c|<b|>|,tbbc cba<,c<;1:cb|>|_| 2:ca|b|b> 3:c中 3:rbca 5:c|< 5:cb|>| 5:tbbc 6:cba< 6:c<;
+b><,b>aa,b><,b><;cb c_,c< c>b>b;2:cb_ 2:c< 3:c>b> 4:cb;
+b<aa,aa,b<aaa,b<aa;cba;1:cb 2:ca;
+中|bb|;c,c中,c c|,c cb;4:c中|b;
+<a中<中中a;c< ca,c中 c<中中 ca|b c<,c,ca c,c c中<< ca,c中,c<中中a;;<a中<中中a
+a,aba<;ca cbababb,cc中;;a
+>a;c>ab,cb,c>a;;>a
+中ab,中a,中ab,c<a;c>a;1:c>a;
+ab,abb,ab,abca;cc c中 c>,c c中a cbca,ca,ca cbc;1:cc 2:c中 3:c> 4:c中;ab
+a中|;ca,ca c中 ca t中a c中|;1:ca 3:ca中 4:ca 4:t中a 5:c中|;
+acbaabac;c_| c>,c cbaacba,ca cb,c,c ca,cbb c c<a,cacb,caab ca,ccb,c<<|;1:c_| 2:c> 3:cba 5:cacbaababb 7:c< 7:ca;acbaabac
+a_c|;cc cab;1:cc 2:cab;
+b;;;
+中||>,|a;c|,c>;1:c|>;
+_bab,>ac<,cab;;;
+b;c cb<< ra cb,c_ c>a,cb,c c c,cb;;b
+<>bb<c,<>bb;c<;2:c<;
+b<;cbb<;1:cb;b<
+<ab,<ab,ac;c<a<ab<,ca,c c中a_ cb;1:c<a;<ab
+>>b中;cab中aa| ccb;1:cab中aa| 2:ccb;
+b中>a;cb c中>ab中>,ca,cb cb中,c>b中,c>a中 ca;;b中>a
+cc>ab,cc>a,cc>a,cc>a中;;;
+aa<,<|b|,<|,<||;cbb中a;1:cbb中 2:ca;
+>_;c cc c,c_a> c>;2:cc 3:c_a 4:c> 5:c>;
+|>,中c_<c;c中 cc c_<c c|;;中c_<c
+aaab|中>,>b;cc;1:cc;
+ac__,baaa,ac_|;cac_ c,c|,cbaa cc;;ac_|
+中a,中a;c|;1:c|;
+b中cba_,_,<aa,a_;c中,cbba<>;1:c中 1:cbba<>;
+<<,<b>;ca<<<<<,c<,cc中bb;1:ca;<<
+cb_cb_中,b中,cb_cb_c;ccb_cb_ c中|a cbb c cacb c_ ccb,c_c;;cb_cb_中
+中|caa|>b,|<c>b;cb,c|_abcb,ca caa;1:cb 1:c|_abcb 1:ca 2:caa;
+中ac,_ba;c>>,c| ca,c<,c c_a中|_b,c中a,c_ba c中ac;1:c>> 1:c| 2:ca 2:c< 3:c_a中| 3:c_b 3:c中a;_ba
+c,cc<,cc,c;cc tb|,c>> rb中,ccc,rab;;c
+b>中a中>;cb ca_,c中b,c>bc|b| cb,c>,c中a中 c,c c>a< ca;2:cba_ 2:c中 2:cb>bc|b|;b>中a中>
+<cc;ca< c c< c| c c c|b<c;1:ca 3:c< 4:c<| 7:c|b 8:c<c;
+中a>c,中aba;c>中中,cab,c c中,c中 c,ca c中 c_中aba t|;1:c>中 2:c中ab 2:c中 4:c中a 5:c中_;中aba
+<aba;c<;2:c<;
+_<_a__b;c_ c<__ c< c_a_<<a ca|;2:c_<_ 4:c_<_a_<<a 5:ca|;
+_,<c;c_<< c<,c,c c中,c rc,c<c>aab;;_
+_b__中;c_b c_中,c_b_b__;2:c_b_中 2:c_b 3:c_b__;
+|cca;c c||c,cca中b中;2:c|;|cca
+|,>c;c<,ca,c> rbb中;1:c< 1:ca 2:c> 2:rbb中;
+ac,ac,ac;caaca;1:ca;ac
+_|;cac cac_ c_;1:cac 2:cac 3:c_ 4:c_;
+b;cb;;b
+<中bb,中ac中;c中,ca< c中,cb cb c中ac中;1:c中a;<中bb
+|中<,bcca,|中,bbbb;c中a|bcc,ca> c>bbba> c|中<;1:c中a|;bcca
+bb,_|ab中c,_|ab;c,c_,c c|;3:c_|;
+b<_a;c c c,cb,c<_ cab c<_ cb< c_;;b<_a
+_中,_中中,_;c_中中_中中 c,cb中 c< c中;;_中
+ba_;cba_,cb,cb ca_ ca cc;;ba_
+|;c中<c c__|><;1:c中<c 2:c__;|
+c<>>,c_,c<;c c中aca>b;2:c中aca>b;
+b中c;c_,tac_ c>b中,cb>;1:c_ 1:tac_ 2:c> 2:cb中b>;
+>ac,>,>a,>中>a<;c>中,c,cbac>中;;>
+ca中,中,|b<ca中<a,|b<ca中;cc,ca_ ca;1:cca_ 2:ca;
+>ab<a,_bc;c>ac c>;1:c>ac 3:c>;
+中中a;c c中中a中<中 c<中,ca,ccc>;;中中a
+_||||,_b,aa;;;
+>;c>a><bb,cc,tc;;>
+<>中ab_a中,<>中ab_,<>中ab_,<;c caa| c>b c<>中ab<,c<>中ab_ ca中;2:caa| 3:c>b;<
+>c中|aa,>c中|,>c中|,cac;c>c中|aa c c_>c c c|,cc|,c中 ca cb>;;>c中|aa
+bac<;cbba ccba;1:cb 2:cbac 3:cba;
+abc;c,c_;1:c_;
+acc>;cac c中;2:cac中;
+_|caa;c c_| r<中,cc c,caa,c_|caa_ c|,cc,ca cab中,ta|,c| c_,c|,cc ca|,t<b< ca<b c_ c| cc;3:c_| 3:r<中 3:cc 4:caa;_|caa
+a<,a,ba;c_aa<中a,c<a;1:c_;a
+ab><bc;c,ca cb,c><b ca c,c,cab><ba cb;3:cab><b 4:caab><b 6:cab;
+中b|aa,cb<<,>b_;c|中 cb c| ca c c,r<bc,cacb c<<|<cc cb<<,c c<中,c| c t|>a,ca;1:c| 6:c中b|a 6:r<bc 6:ca;cb<<
+ba>a中中;cba,c>_|,cab ca,c> ca,c中中 cb ca>a c中中b ca>a中b;1:cba>_| 1:ca;ba>a中中
+ac,ac<_,ac<中,_bb|;ca c,c|,cb;2:ca| 2:cb;
+_中<c|<<>;c c<< c,ca>>;2:c<< 3:ca>>;
+a|ac中,中b_<;cb<b cc c中 cb中b_<<,c,ca c<a c|ac中;1:cb<b 2:cc 4:c中b;中b_<
+_a,>b<,b|b;c_|_ ca c>b<;1:c_|;_a
+中aaa中,b_<a,中aa,中a;c<bbcb中 ta>,ca tbba,ca中aa中a ca c中,c_;1:c<bbcb 2:c中 2:ta> 2:ca 3:tbba 3:ca;中aa
+|>,中aa,b_|>c;cc ca cb c<中aac| cb| ca ca,c|;1:cc 2:ca 4:cb<;中aa
+中_,a<,bba,中_中b中;c中_中,cb,c中b_ cb_中;;中_
+ba|_,<a,>abb|c_a,>abb|caa;c中a<;1:c中a 2:c<;
+>__,aaa中<,_b|,>__;cb c__b,cbbb cac;1:cb 2:c_ 2:c_bbbb 3:cac;
+bbc,abb,bb;ca;2:ca;
+_<>>_中;c<aa;1:c<aa;
+<a<abb;c< c ca<abb<,ca<a,cb;;<a<abb
+>c中;c,c> ca>,cc中>c>中,cb ccb;2:c>a;>c中
+a_,a_b_>b;ca c,c_b,c_>a_bb t__< c cb_,c,tbab cca ca_b,r<<|,c_ c_;;a_
+b;cb|,c中b;;b
+>c,>cabbb,>c>;c>cabbb;;>c
+a|a<b>,a|a,a|a<b>a,a|a<b>;ca|aaaa c|a<ca|,ra<中,c ca,c c<b>,ca rc中,c c| ca tc_,c<b>,c中中 tba c中>;;a|a
+aaa<,aaa<,<,aaa<;ca,cb_ c|> c_,c中 ca|a c<中 c<,ca;1:cab_ 2:c|> 3:c_ 3:c中 4:ca| 5:ca;<
+a_a;c ca c_,cab_,ca_ ca_ ca c c ca_;;a_a
+aa;caa;;aa
+|_中a;c|_ c中aa c中 c_|,c_中a;;|_中a
+<>中_<,cb<>c,ab_>;c_a_;1:c_a_;
+><中c,b>b,a中|<,a<;cb c<b c>,cb>,c>< cc cc,ca;2:cb<;b>b
+b中<><a,b中<><a;c中,c中,c c_<>acb,c中<><aa cb c中 c<>< ca_中,c,cb cb,c中<><a;1:c中 1:c中 2:c_<>ac;b中<><a
+中bca;cab中 cbca;1:cab;中bca
+中_|,>a;c>ab>a_ cbb<;;>a
+cb,cb<,a_<;cc_<ca_,c<;1:cc_<c;a_<
+a;ca|b ca;;a
+_中,中<a;c中<aa_;;中<a
+中|b中,a|中a,a|中a;c中 cb> c c中__中|b,c中a|中|<,c中bb c>c<|b;2:c中b> 4:c中__;中|b中
+a_;cb_a_b;1:cb_;a_
+_b;c_;2:c_;
+_>a,ab,<;c,cbb cb_;1:cbb 2:cb 3:c_;
+cc_a,|<cc_aa;c||,c<,cc cc c_>_,c,c c cccc c_a;1:c| 3:c|<cc_>_ 5:cc;cc_a
+__<a,__<acc,__<a>;ccb,cc c,caa__>b c中,cb;1:ccb 1:cc 2:caa__>b 3:c中 3:cb;
+ac>;c,c,cab c<bc,c<a cc;1:cab 2:c<bc 2:c< 4:cac;
+|中<b<,b中;cb c c中b c| c中<b<|中 c<b c| c中<b<;;b中
+babbb<,b<,>中<_;c_;1:c_;
+bbbab,|中<_;c中 c<;1:c中 2:c<;
+bb__a,bb__a<_,bb__a;cac_ccb,cb cb,cb c_a>bb_ c_,ca;1:cac_cc 2:cb 2:cb 3:cbb_a>;bb__a
+>>a中,>>;cb,cb,c_>;1:cb 1:cb 1:c_ 2:c>;
+ab;ca,cbabbba cb,c|<a,c中;;ab
+||b中b;c| c|b中||b,c中,cb;2:c||b中;||b中b
+a;ca;;a
+<bcb_,a>a,|a>b;ca>,ca c|,c cb<;;a>a
+||<_,b<<a;c|,c|<_b<<,c>|| c|<_ cb<< ca中b cbab<<a;;||<_
+a_b,|a_b;cb|,ca_b;1:cb;|a_b
+a<c<;ca<c<a<,cc c<a<c<a c<aba|a ca ca,cb;;a<c<
+c,<,<_c中;cc c c_a> c cab中<;;c
+ba,中ba,中;c r<a ca c>中中b;2:r<a 3:ca 4:c>;中
+ccbcb>>,ccbc,a>,ccb;cccc c ccba,caca>;1:cc 3:cc;ccb
+中,b,abc_<,abc__;cab c,cabc中中b c_ c_,cab cc,c_ c_;1:ca;b
+_bcca中;caa>ab_ cc;1:caa>ab 2:c_c;
+a,__中中,b>,__ca;c__c__;1:c__c 2:c__;
+b,_中,ccba;cb中;;b
+ab__,<_|,ab,bc;c cab中,c<ab,r<b c<_|,c cb cc中a cb ca cb;;ab
+>a,>ab_b,b_b;cb c|a_><>,c>ab c_;2:cb|a_>< 2:c>;>a
+b<ab<>,>中b>a,中>c,aa;c c<bb,c<a>>;2:c<b 2:cb<a> 3:c>;
+c中|aba,c中|a中a,c中|a;cc,c中,rb> c c|a c,cb cbcc中|a,cb,c cbc,t|aa;1:cc中 1:rb> 3:c|a 4:cb 5:cbc;c中|a
+baab_ba,a<,<b|;c<,cb,c|b caab c_ cba< c| cbb;;<b|
+a,ab,<aa<;cab<aa< ca;;a
+|>|a<,b;c>a,tbc ca|,c>|a<|b;1:c>a 1:tbc 2:ca;|>|a<
+中中bc,c;c,cc,c c_ caa中中b中;;c
+a>>;ca;2:ca;
+a_a;c中;1:c中;
+ca;ca|_cab;1:ca|_;ca
+b>c_中>|;c,c,cb c> cc_中>|b,c>c_ c中>|;;b>c_中>|
+|a<a,b<a|c<中;c|,c c ca<abbb c< cab|;;|a<a
+<中|,>aab,中>;;;
+|bbb,bc中b,bc中b中;c c|,cb,cb cb cb>;;|bbb
+a,a中,a|;c c c| cac<b中> c c,c_,c中a cc ccb中 ca_a中;3:c|;a
+cc|ac,_|<;c_,c|<,c c_;;_|<
+<ccb;ca,cb_<;1:ca 1:cb_ 2:c<;
+ab中;c_;1:c_;
+中_b中;c中_ cb中中_b中 c中 c_b中_>a c<>ab|中 c_;;中_b中
+b;c中;1:c中;
+_,__;c_ cab,c c|b,c_,cb_| t|b|;;_
+b|;c|中,cb,cb|>>中a c cb;1:c|中 1:cb;b|
+|ca;c|c|ca| cc;1:c|c;|ca
+><a;caa,tb<c c r中,cc,c ca>b,c,c<_;1:caa 1:tb<c 3:r中 3:cc 4:ca>b 4:c<_;
+><c<|;c><><c< c|>< cc c<|;1:c><;><c<|
+a_ca;ca|<bc_ caa,cc,cc c中 ca,c_;1:ca|<bc_ 2:ca 2:cac 2:cc 3:c中 5:ca_;
+_,a<,a<,a<>;ca ca,t_|b;2:ca 2:ca 2:t_|b;
+a_ca|,caa,_b;c cc,c,ca ca,c,cc caca c,c c,c c< c,ca_,c cca| ca c_ca;;caa
+ca,ca<<,ca;cc|aa>b c_ac;1:cc|aa>b 2:c_a 3:cc;
+b|中a_,baba,中a_b;cbb_ tb>< cb|中ab;1:cbb_ 2:tb>< 3:cb|中a 4:cb;
+_aa,aa,中|b;c,caa中,c|中;;aa
+中,中|aa,aa>c,中|;c中 cb_,c|a,c caaa,c中中|中;;中
+abc中<,abc中<b,abc中<aa;c cbba,cabc中<a,ca ca cb cc,tbaa c中<b,c_aa;2:cbb 2:ca;abc中<
+aabb,|>|>b,|>|;caa cb< c,cb_a cabbaa|,caabb|>,c|;2:caab< 3:cb_;aabb
+_>_c>,bb<c中_,_a中;c_ c>_c,c>;;_>_c>
+中ab>bb;cca中ab>,ra中,c中 ca cb>| c中,tb;1:cca 1:c中ab> 1:ra中 3:c中ab>| 4:c中 4:tb;
+b>_中;c ca,ca c中b> c_bbb>_,c中;2:ca 2:ca 3:c中 4:cb>_bb;b>_中
+_><_b>>_;c_> c<_a,c,c_ cc c_ c><_,cb>> c_;2:c_><_a 3:c_c;_><_b>>_
+>aa>a;c,c c>aab_;2:c>aab_;
+bb|,_b||;c_ cb,cbb|,cb c_b| c|bb|_b c|| cab,ca;2:c_b;bb|
+<|;c_,cb中> c<,c>,cac;1:c_ 1:cb中> 2:c<> 2:cac;
+>,>cab_;c|>cab_,c,c> c,cba><><;1:c|;>
+_;c> ca_c,c__a|b中,cb c_;1:c> 2:ca;_
+c;cbc中>bc;1:cb;c
+中abc,|>;c,t>,c c_a中abc cb,ca c中中<a;1:t> 2:c_a;中abc
+bca中|,_a,_ab<;c_,ca,cb c caa||_a,cb c<<;;_a
+ca中;cca中 cca中 cca中,ccb,cb;;ca中
+中>_,|ac<,中>__>>;ca,r<|_,cc中a;1:ca 1:r<|_ 1:cc中a;
+b中,>>,b中,中;;;
+>_|b;c,c<,c> c_ c| c c c cb>_|>_ c,c|>_ c|c;1:c<;>_|b
+b中中<,|a<|,b中中<,b中中<;c,r||b cb中,c中 t>,c<bb中中<;1:r||b 3:cb中中 3:t> 3:c<b;b中中<
+b<>;c,c>>b cb;1:c>> 2:cb 3:cb;
+b|aacb;cb|aacb ca cb>b>>b,c| cca cb| c_,c>|;;b|aacb
+a中,a中,a中;c c|a中 c,c_ab;2:c|;a中
+b<bba,bac;c c<b cacb<bb ca cc<< ca;2:c<;bac
+|_,aaa_中;c|a,c caa c c_aaa_中 cb cba c c>|;1:c| 4:caaa_;aaa_中
+aaa;caac<>> r<中 c<;1:caac<>> 2:r<中 3:c<;
+|b;c中>,ca||b|a,c c>aa,c|b;1:c中> 1:ca|;|b
+>bb|>,bccc,a_中bb;ca c_;3:ca_;
+b>b,<a;c c中|b;2:c中| 3:cb;
+中_,b中_,b中__b,b;cb中中_中_ cb中 c__ ccb,cb;;b
+|b<ba,|b<ba,___,|b<ba_;c>|b<ba,c|,c cb,cba|b<b,cb> c_,c c|b,c c<ba;1:c>;|b<ba
+c中;c><> cacb ca,rcab,cacc;1:c><> 2:cacb 3:ca 3:rcab 3:cac 4:cc;
+cababb;ccac c cc caba cbcabab cbccaba ccababb;1:cca 3:cc 5:ccabab;cababb
+<,a<a|;cc c> ca,c< ca|;1:cc 2:c> 3:ca;<
+||aab<,||aa,|;c| c| c|||,c,caa c t_a cc,cb中;;|
+c<cab;c cc<,c cc,cab,cc< ccc c cc c cc,c<cabc<,ccab;;c<cab
+中c中a|b,中c中a|c,中a_<;c中c,c中a中中c中,c中a_ c<中c中a;1:c中c中a中 1:c中c中;中a_<
+|aa_,bcab,|aa;c c_a c c c_|,r中c;2:c_a 5:c_ 5:c| 5:r中c;
+中>中c>中中,<,c中b,c>中;c中>中 c,cc>中b_<,ccca cb c<;2:c中>中;c>中
+cc|a_;c|中,c ccc|,ca_;1:c|中;cc|a_
+<c<_,<;c中 c< rbc cc<<;1:c中;<
+cb,>,中a><;c>,c c c中 ca;;>
+<|,<a_|>中,<a;;;
+a;c中|,ca cb中;1:c中|;a
+_c_,_b;c_ cb c,c_,cb|b>>;;_b
+bbc>,|b|;cb,c,cbca c cb caa_c;1:cbbca 4:cbaa_c;
+|c,|cb,|c,a_>c_;c中c,r|,cabbbab c|a,c|a_,c c>c|c;1:c中c 1:r| 1:cabbbab 2:c| 2:ca| 3:ca_>c;|c
+>;c>>中;;>
+>__;c>;2:c>;
+<b|,<b;c<,c,cb;;<b
+_>_,_>_b,_>_b,_>;c_>_,c,cbb c>b,c>,cb c中<b,c_中;;_>_
+<,<ba<_;c中 cc<<;1:c中 2:cc;<
+>b,b_a,b_a;c> cb>_b_a c>a ca,c中;;>b

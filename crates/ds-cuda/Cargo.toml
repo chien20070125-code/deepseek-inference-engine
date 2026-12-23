@@ -1,0 +1,26 @@
+[package]
+name = "ds-cuda"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+links = "dscuda"
+
+[features]
+default = []
+# Prefill benchmark with cuBLAS (links cublas64_13.dll at run time). Off by default: the default build has no DLL dependency.
+cublas = []
+
+[dependencies]
+
+[build-dependencies]
+cc = "1"
+# The IQ lookup tables (ggml, MIT) are taken from ds-quant and written into the CUDA build as C arrays.
+ds-quant = { path = "../ds-quant" }
+
+[dev-dependencies]
+ds-quant = { path = "../ds-quant" }
+ds-gguf = { path = "../ds-gguf" }
+# tests/comp.rs compares the kernels with the CPU reference's own functions
+ds-ref = { path = "../ds-ref" }
+ds-vision = { path = "../ds-vision" }

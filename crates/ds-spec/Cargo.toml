@@ -1,0 +1,9 @@
+[package]
+name = "ds-spec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rules for drafts and guesses: how many drafts a window checks, the exact check, the guess of the next window"
+
+[dependencies]
+ds-sample = { path = "../ds-sample" }

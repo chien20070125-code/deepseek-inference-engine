@@ -1,0 +1,14 @@
+[package]
+name = "ds-ref"
+description = "CPU reference forward pass of DeepSeek V4.1 Flash on the GGUF weights (oracle for the GPU kernels)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ds-gguf = { path = "../ds-gguf" }
+ds-quant = { path = "../ds-quant" }
+
+[features]
+# Review harness: `DSREF_MUTANT=<n>` switches on one deliberate bug (see ops::mutant). Off by default; costs nothing then.
+mutants = []

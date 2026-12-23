@@ -1,0 +1,16 @@
+[package]
+name = "ds-serve"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The serving side: HTTP API, chat templates, reply parsing, thinking levels, picture intake"
+
+[dependencies]
+ds-core = { path = "../ds-core" }
+ds-sample = { path = "../ds-sample" }
+ds-state = { path = "../ds-state" }
+ds-tok = { path = "../ds-tok" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+
+[dev-dependencies]
+ds-gguf = { path = "../ds-gguf" }

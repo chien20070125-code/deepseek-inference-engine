@@ -1,0 +1,630 @@
+{
+ "tool": {
+  "chunks": [
+   {
+    "id": "chatcmpl-6f61252ab1cf49da8cac45b8",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "role": "assistant",
+       "content": ""
+      },
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-6f61252ab1cf49da8cac45b8",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "reasoning_content": "let me think"
+      },
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-6f61252ab1cf49da8cac45b8",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": "Hello world"
+      },
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-6f61252ab1cf49da8cac45b8",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "tool_calls": [
+        {
+         "index": 0,
+         "id": "call_0",
+         "type": "function",
+         "function": {
+          "name": "get_weather",
+          "arguments": ""
+         }
+        }
+       ]
+      },
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-6f61252ab1cf49da8cac45b8",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "tool_calls": [
+        {
+         "index": 0,
+         "function": {
+          "arguments": "{\"city\": "
+         }
+        }
+       ]
+      },
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-6f61252ab1cf49da8cac45b8",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "tool_calls": [
+        {
+         "index": 0,
+         "function": {
+          "arguments": "\"Oslo\"}"
+         }
+        }
+       ]
+      },
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-6f61252ab1cf49da8cac45b8",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {},
+      "finish_reason": "tool_calls"
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 40,
+     "completion_tokens": 60,
+     "total_tokens": 100,
+     "prompt_tokens_details": {
+      "cached_tokens": 3
+     }
+    },
+    "timings": {
+     "cache_n": 3,
+     "prompt_n": 37,
+     "prompt_ms": 12.0,
+     "prompt_per_token_ms": 0.324,
+     "prompt_per_second": 3083.3,
+     "predicted_n": 60,
+     "predicted_ms": 34.0,
+     "predicted_per_token_ms": 0.567,
+     "predicted_per_second": 1764.7
+    }
+   }
+  ],
+  "body": {
+   "id": "chatcmpl-2db1141b96ab43f3ad952416",
+   "object": "chat.completion",
+   "created": 1797887722,
+   "model": "m",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "Hello world",
+      "reasoning_content": "let me think",
+      "tool_calls": [
+       {
+        "id": "call_0",
+        "type": "function",
+        "function": {
+         "name": "get_weather",
+         "arguments": "{\"city\": \"Oslo\"}"
+        }
+       }
+      ]
+     },
+     "finish_reason": "tool_calls"
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 40,
+    "completion_tokens": 60,
+    "total_tokens": 100,
+    "prompt_tokens_details": {
+     "cached_tokens": 3
+    }
+   },
+   "timings": {
+    "cache_n": 3,
+    "prompt_n": 37,
+    "prompt_ms": 12.0,
+    "prompt_per_token_ms": 0.324,
+    "prompt_per_second": 3083.3,
+    "predicted_n": 60,
+    "predicted_ms": 34.0,
+    "predicted_per_token_ms": 0.567,
+    "predicted_per_second": 1764.7
+   }
+  }
+ },
+ "cut": {
+  "chunks": [
+   {
+    "id": "chatcmpl-2ad0bcd9e3cc4c13a9d918f2",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "role": "assistant",
+       "content": ""
+      },
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-2ad0bcd9e3cc4c13a9d918f2",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": "abc"
+      },
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-2ad0bcd9e3cc4c13a9d918f2",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {},
+      "finish_reason": "length"
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 40,
+     "completion_tokens": 3,
+     "total_tokens": 43,
+     "prompt_tokens_details": {
+      "cached_tokens": 3
+     }
+    },
+    "timings": {
+     "cache_n": 3,
+     "prompt_n": 37,
+     "prompt_ms": 12.0,
+     "prompt_per_token_ms": 0.324,
+     "prompt_per_second": 3083.3,
+     "predicted_n": 3,
+     "predicted_ms": 34.0,
+     "predicted_per_token_ms": 11.333,
+     "predicted_per_second": 88.2
+    }
+   }
+  ],
+  "body": {
+   "id": "chatcmpl-73290f9f35bc41fab4b5d72f",
+   "object": "chat.completion",
+   "created": 1797887722,
+   "model": "m",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "abc"
+     },
+     "finish_reason": "length"
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 40,
+    "completion_tokens": 3,
+    "total_tokens": 43,
+    "prompt_tokens_details": {
+     "cached_tokens": 3
+    }
+   },
+   "timings": {
+    "cache_n": 3,
+    "prompt_n": 37,
+    "prompt_ms": 12.0,
+    "prompt_per_token_ms": 0.324,
+    "prompt_per_second": 3083.3,
+    "predicted_n": 3,
+    "predicted_ms": 34.0,
+    "predicted_per_token_ms": 11.333,
+    "predicted_per_second": 88.2
+   }
+  }
+ },
+ "logprobs": {
+  "chunks": [
+   {
+    "id": "chatcmpl-d51e39fcf14a42ed81e999d2",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "role": "assistant",
+       "content": ""
+      },
+      "finish_reason": null
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-d51e39fcf14a42ed81e999d2",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "reasoning_content": "th"
+      },
+      "finish_reason": null,
+      "logprobs": {
+       "reasoning_content": [
+        {
+         "token": "t",
+         "logprob": -0.5,
+         "bytes": [
+          116
+         ],
+         "top_logprobs": [
+          {
+           "token": "t",
+           "logprob": -0.5,
+           "bytes": [
+            116
+           ]
+          },
+          {
+           "token": "A",
+           "logprob": -1.5,
+           "bytes": [
+            65
+           ]
+          }
+         ]
+        },
+        {
+         "token": "h",
+         "logprob": -0.5,
+         "bytes": [
+          104
+         ],
+         "top_logprobs": [
+          {
+           "token": "h",
+           "logprob": -0.5,
+           "bytes": [
+            104
+           ]
+          },
+          {
+           "token": "A",
+           "logprob": -1.5,
+           "bytes": [
+            65
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-d51e39fcf14a42ed81e999d2",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {
+       "content": "Hi"
+      },
+      "finish_reason": null,
+      "logprobs": {
+       "content": [
+        {
+         "token": "H",
+         "logprob": -0.5,
+         "bytes": [
+          72
+         ],
+         "top_logprobs": [
+          {
+           "token": "H",
+           "logprob": -0.5,
+           "bytes": [
+            72
+           ]
+          },
+          {
+           "token": "A",
+           "logprob": -1.5,
+           "bytes": [
+            65
+           ]
+          }
+         ]
+        },
+        {
+         "token": "i",
+         "logprob": -0.5,
+         "bytes": [
+          105
+         ],
+         "top_logprobs": [
+          {
+           "token": "i",
+           "logprob": -0.5,
+           "bytes": [
+            105
+           ]
+          },
+          {
+           "token": "A",
+           "logprob": -1.5,
+           "bytes": [
+            65
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": "chatcmpl-d51e39fcf14a42ed81e999d2",
+    "object": "chat.completion.chunk",
+    "created": 1797887722,
+    "model": "m",
+    "choices": [
+     {
+      "index": 0,
+      "delta": {},
+      "finish_reason": "stop"
+     }
+    ],
+    "usage": {
+     "prompt_tokens": 40,
+     "completion_tokens": 5,
+     "total_tokens": 45,
+     "prompt_tokens_details": {
+      "cached_tokens": 3
+     }
+    },
+    "timings": {
+     "cache_n": 3,
+     "prompt_n": 37,
+     "prompt_ms": 12.0,
+     "prompt_per_token_ms": 0.324,
+     "prompt_per_second": 3083.3,
+     "predicted_n": 5,
+     "predicted_ms": 34.0,
+     "predicted_per_token_ms": 6.8,
+     "predicted_per_second": 147.1
+    }
+   }
+  ],
+  "body": {
+   "id": "chatcmpl-cf95d291ba054e7fb7a86313",
+   "object": "chat.completion",
+   "created": 1797887722,
+   "model": "m",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "Hi",
+      "reasoning_content": "th"
+     },
+     "finish_reason": "stop",
+     "logprobs": {
+      "content": [
+       {
+        "token": "H",
+        "logprob": -0.5,
+        "bytes": [
+         72
+        ],
+        "top_logprobs": [
+         {
+          "token": "H",
+          "logprob": -0.5,
+          "bytes": [
+           72
+          ]
+         },
+         {
+          "token": "A",
+          "logprob": -1.5,
+          "bytes": [
+           65
+          ]
+         }
+        ]
+       },
+       {
+        "token": "i",
+        "logprob": -0.5,
+        "bytes": [
+         105
+        ],
+        "top_logprobs": [
+         {
+          "token": "i",
+          "logprob": -0.5,
+          "bytes": [
+           105
+          ]
+         },
+         {
+          "token": "A",
+          "logprob": -1.5,
+          "bytes": [
+           65
+          ]
+         }
+        ]
+       }
+      ],
+      "refusal": null,
+      "reasoning_content": [
+       {
+        "token": "t",
+        "logprob": -0.5,
+        "bytes": [
+         116
+        ],
+        "top_logprobs": [
+         {
+          "token": "t",
+          "logprob": -0.5,
+          "bytes": [
+           116
+          ]
+         },
+         {
+          "token": "A",
+          "logprob": -1.5,
+          "bytes": [
+           65
+          ]
+         }
+        ]
+       },
+       {
+        "token": "h",
+        "logprob": -0.5,
+        "bytes": [
+         104
+        ],
+        "top_logprobs": [
+         {
+          "token": "h",
+          "logprob": -0.5,
+          "bytes": [
+           104
+          ]
+         },
+         {
+          "token": "A",
+          "logprob": -1.5,
+          "bytes": [
+           65
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 40,
+    "completion_tokens": 5,
+    "total_tokens": 45,
+    "prompt_tokens_details": {
+     "cached_tokens": 3
+    }
+   },
+   "timings": {
+    "cache_n": 3,
+    "prompt_n": 37,
+    "prompt_ms": 12.0,
+    "prompt_per_token_ms": 0.324,
+    "prompt_per_second": 3083.3,
+    "predicted_n": 5,
+    "predicted_ms": 34.0,
+    "predicted_per_token_ms": 6.8,
+    "predicted_per_second": 147.1
+   }
+  }
+ },
+ "progress": {
+  "total": 1000,
+  "cache": 100,
+  "processed": 500,
+  "time_ms": 1234
+ },
+ "error": {
+  "error": {
+   "type": "invalid_request_error",
+   "message": "x"
+  }
+ }
+}
