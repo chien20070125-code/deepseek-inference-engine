@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 400" width="900" height="400" role="img" aria-label="你的軟體把問題交給第一台電腦，第一台做第 1 到 20 關，第二台做第 21 到 40 關，再由第一台送回回答" font-family="'Microsoft JhengHei','PingFang TC','Noto Sans TC','Noto Sans CJK TC',sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#57606a"/></marker>
+  </defs>
+  <rect x="1" y="1" width="898" height="398" rx="16" fill="#ffffff" stroke="#d0d7de"/>
+
+  <rect x="28" y="140" width="136" height="110" rx="12" fill="#f3f4f6" stroke="#8b949e"/>
+  <text x="96" y="188" font-size="20" font-weight="700" text-anchor="middle" fill="#24292f">你的軟體</text>
+  <text x="96" y="216" font-size="15" text-anchor="middle" fill="#57606a">聊天、寫程式</text>
+
+  <rect x="246" y="36" width="260" height="328" rx="14" fill="#eaf2ff" stroke="#2f6fdb" stroke-width="1.5"/>
+  <text x="376" y="72" font-size="21" font-weight="700" text-anchor="middle" fill="#1b4fa8">第一台電腦</text>
+  <rect x="268" y="90" width="216" height="106" rx="10" fill="#ffffff" stroke="#9dbdf0"/>
+  <text x="376" y="118" font-size="16" text-anchor="middle" fill="#57606a">顯示卡</text>
+  <text x="376" y="146" font-size="19" font-weight="700" text-anchor="middle" fill="#24292f">第 1～20 關</text>
+  <text x="376" y="174" font-size="16" text-anchor="middle" fill="#24292f">常用的專家</text>
+  <rect x="268" y="262" width="216" height="80" rx="10" fill="#ffffff" stroke="#9dbdf0"/>
+  <text x="376" y="292" font-size="16" text-anchor="middle" fill="#57606a">記憶體</text>
+  <text x="376" y="320" font-size="16" text-anchor="middle" fill="#24292f">其他的專家</text>
+  <line x1="300" y1="260" x2="300" y2="200" stroke="#57606a" stroke-width="2" marker-end="url(#a)"/>
+  <text x="314" y="226" font-size="15" fill="#57606a">要用時搬上去，</text>
+  <text x="314" y="246" font-size="15" fill="#57606a">或直接用 CPU 算</text>
+
+  <rect x="612" y="36" width="260" height="328" rx="14" fill="#e9f8ef" stroke="#2a8f55" stroke-width="1.5"/>
+  <text x="742" y="72" font-size="21" font-weight="700" text-anchor="middle" fill="#1e6b3f">第二台電腦</text>
+  <rect x="634" y="90" width="216" height="106" rx="10" fill="#ffffff" stroke="#98d3b0"/>
+  <text x="742" y="118" font-size="16" text-anchor="middle" fill="#57606a">顯示卡（兩張一起算）</text>
+  <text x="742" y="146" font-size="19" font-weight="700" text-anchor="middle" fill="#24292f">第 21～40 關</text>
+  <text x="742" y="174" font-size="16" text-anchor="middle" fill="#24292f">常用的專家</text>
+  <rect x="634" y="262" width="216" height="80" rx="10" fill="#ffffff" stroke="#98d3b0"/>
+  <text x="742" y="292" font-size="16" text-anchor="middle" fill="#57606a">記憶體</text>
+  <text x="742" y="320" font-size="16" text-anchor="middle" fill="#24292f">其他的專家</text>
+  <line x1="666" y1="260" x2="666" y2="200" stroke="#57606a" stroke-width="2" marker-end="url(#a)"/>
+  <text x="680" y="226" font-size="15" fill="#57606a">要用時搬上去，</text>
+  <text x="680" y="246" font-size="15" fill="#57606a">或直接用 CPU 算</text>
+
+  <line x1="168" y1="178" x2="240" y2="178" stroke="#57606a" stroke-width="2" marker-end="url(#a)"/>
+  <text x="204" y="168" font-size="16" text-anchor="middle" fill="#24292f">問題</text>
+  <line x1="242" y1="216" x2="170" y2="216" stroke="#57606a" stroke-width="2" marker-end="url(#a)"/>
+  <text x="204" y="240" font-size="16" text-anchor="middle" fill="#24292f">回答</text>
+
+  <line x1="510" y1="130" x2="606" y2="130" stroke="#57606a" stroke-width="2" marker-end="url(#a)"/>
+  <text x="559" y="120" font-size="16" text-anchor="middle" fill="#24292f">做到一半</text>
+  <line x1="608" y1="168" x2="512" y2="168" stroke="#57606a" stroke-width="2" marker-end="url(#a)"/>
+  <text x="559" y="192" font-size="16" text-anchor="middle" fill="#24292f">做完了</text>
+</svg>

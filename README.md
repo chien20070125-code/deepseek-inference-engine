@@ -1,167 +1,216 @@
-# deepseek-inference-engine
+# DeepSeek 雙電腦推理引擎
 
-A Rust + CUDA inference engine for DeepSeek V4.1 Flash on two consumer PCs.
+[English](README.en.md)
 
-**Unofficial. Not affiliated with or endorsed by DeepSeek.** No model weights are included: you bring the GGUF files.
+**用兩台自己的電腦，在家裡跑 DeepSeek V4.1 Flash。**
 
-It is one person's engine, built for and measured on one hardware setup. It is not a general runtime: it runs this one model, on NVIDIA
-Blackwell cards, on Windows. The crates are named `ds-*` and the program is `dsrs`.
+DeepSeek V4.1 Flash 是可以免費下載的 AI 模型，能聊天、寫程式、看圖片。壓縮過的模型檔還是有 250 GB 左右，而家用顯示卡最多只裝得下 32 GB。這個程式讓兩台電腦分工，一起跑同一個模型。
 
-## The idea
+啟動之後，第一台電腦上就有一個自己的 AI 服務。可以自訂 API 網址的聊天軟體或寫程式工具，把網址指向它就能用。模型完全在你的電腦上計算，這個程式不會把對話傳到外面。
 
-The model is too large for one consumer card, so two PCs share it. The first PC computes layers 0-19, the output head and the drafter;
-the second computes layers 20-39 on one or two cards. Each routed expert lives in VRAM or in page-locked RAM (the rest is read from the
-files), and the ones in use move into VRAM. A small drafter guesses several tokens ahead and the full model checks them in one window.
-Conversations are kept, so a follow-up request does not read the whole history again.
+> 這是個人專案，不是 DeepSeek 官方的。這裡只有程式，模型檔要自己下載。
 
-```mermaid
-flowchart LR
-  C[client] -->|HTTP| S
-  subgraph A["first PC: one card"]
-    S[server, scheduler] --> T1["layers 0-19"]
-    T1 -.-> X1[("experts in RAM")]
-    H["output head, sampling"] --> D["drafter: guesses the next tokens"]
-    D --> T1
-  end
-  subgraph B["second PC: one or two cards"]
-    T2["layers 20-39"]
-    T2 -.-> X2[("experts in RAM")]
-    K[("kept conversations, optional")]
-  end
-  T1 ==>|"rows of a window"| T2
-  T2 ==>|results| H
-```
+## 怎麼運作
 
-## Needs
+![兩台電腦怎麼分工](docs/how-it-works.svg)
 
-- Windows 11.
-- NVIDIA Blackwell cards (`sm_120`).
-- CUDA 13.5, with `CUDA_PATH` set.
-- Rust 1.100 and the Visual Studio C++ build tools.
-- Tested: an RTX 5090 with 128 GB of RAM, and an RTX 5080 + RTX 5070 Ti with 64 GB, linked by Thunderbolt or 2.5 GbE.
-  Other hardware is untested.
-- A folder with the GGUF files of the model: the shards `*-NNNNN-of-MMMMM.gguf`, `*DSpark.gguf` for `--draft`, and `mmproj*.gguf` for
-  `--pictures`. Both PCs need the model. Development used a 40-block 1214 `IQ2_XXS` set; other quantisations may not load.
+模型像一條有 40 關的生產線，每寫一個字都要走完 40 關。
 
-## Build
+1. **分兩台做。** 第一台電腦做第 1～20 關，第二台做第 21～40 關，兩台用一條線相連。
+2. **常用的放在顯示卡裡。** 每一關有 384 個小單元，叫做「專家」。每寫一個字，每一關只用到其中 6 個。常用的專家放在顯示卡，其他的放在記憶體，要用時搬到顯示卡，或直接用 CPU 算。
+3. **先猜，再檢查。** 一個小模型先猜後面幾個字，大模型一次檢查完，猜對的直接採用，猜錯的重寫。這樣比一次寫一個字快，也不會改變回答的品質。
+4. **記住讀過的內容。** 同一段對話接著問，只要讀新的部分，不用從頭再讀。
+
+## 有多快
+
+這是在我自己的兩台電腦上量到的速度。token 是模型處理文字的單位，1 個 token 大約是 1.4 個中文字，所以「174 token/秒」大約是每秒寫 240 個中文字。「預填充」是模型在回答之前，先把你給的內容讀完。
+
+| 寫回答（多次的平均） | 一次一個對話 | 兩個對話同時進行，每個 |
+|---|---|---|
+| 中文 | 174 token/秒 | 135 token/秒 |
+| 英文 | 167 token/秒 | 121 token/秒 |
+| 程式碼 | 221 token/秒 | 156 token/秒 |
+
+| 預填充（多次的平均） | 速度 | 需要的時間 |
+|---|---|---|
+| 1,300 token，接在同一段對話後面 | 約 1,500 token/秒 | 約 0.8 秒 |
+| 8,600 token | 約 4,000 token/秒 | 約 2 秒 |
+| 2.2 萬 token（大約 3 萬個中文字） | 約 5,600 token/秒 | 約 4 秒 |
+| 11 萬 token（大約 15 萬個中文字） | 約 6,900 token/秒 | 約 16 秒 |
+| 100 萬 token（大約 140 萬個中文字），只量一次 | 約 5,400 token/秒 | 約 3 分鐘 |
+
+這些數字開了幾個「用一點精確度換速度」的選項，列在後面的「進階選項」。下面的安裝指令沒有開這些選項，寫回答大約是 116 token/秒（較早版本的數字）。
+
+## 需要什麼
+
+我只在這一套硬體上測試過，其他組合不保證能用。
+
+| | 第一台 | 第二台 |
+|---|---|---|
+| 顯示卡 | RTX 5090（32 GB） | RTX 5080 和 RTX 5070 Ti（各 16 GB） |
+| 記憶體 | 128 GB | 64 GB |
+| 硬碟空間 | 模型檔約 260 GB | 模型檔約 260 GB |
+| 作業系統 | Windows 11 | Windows 11 |
+
+- 顯示卡要是 NVIDIA RTX 50 系列。
+- 兩台電腦用 Thunderbolt 線或 2.5G 網路相連。上面的速度是用 Thunderbolt 量的。
+
+## 怎麼安裝
+
+指令都在 Windows 的「終端機」裡執行。指令裡的 `192.0.2.2` 是範例，請換成第二台電腦的 IP（在第二台執行 `ipconfig` 就能查到）。
+
+**1. 下載模型檔**
+
+到 [Hugging Face](https://huggingface.co/models) 搜尋 `DeepSeek-V4.1-Flash-1214 GGUF`。我用的是 `IQ2_XXS` 版本，其他版本不一定能載入。需要這三種檔案：
+
+| 檔名 | 用途 |
+|---|---|
+| `…-00001-of-00007.gguf` 這樣編號的一組檔案 | 主模型，全部都要 |
+| `…DSpark.gguf` | 負責「先猜」的小模型 |
+| `mmproj….gguf` | 看圖片 |
+
+**2. 編譯程式**
+
+在第一台電腦先安裝 [CUDA 13.5](https://developer.nvidia.com/cuda-downloads)、[Rust 1.100](https://www.rust-lang.org/tools/install) 和 [Visual Studio](https://visualstudio.microsoft.com/downloads/)（安裝時勾選「使用 C++ 的桌面開發」）。
+
+在這一頁上方按綠色的「Code」，選「Download ZIP」，解壓縮後在那個資料夾裡執行：
 
 ```
 cargo build --release -p ds-cli
 ```
 
-The program is `target/release/dsrs.exe`. The first build compiles the CUDA kernels and takes a while. `DSRS_KERNEL_CACHE=<folder>` keeps
-the compiled kernels for other checkouts.
+第一次要等一陣子。完成後的程式是 `target\release\dsrs.exe`。
 
-## Run
+**3. 兩台電腦各建一個資料夾 `C:\dsrs`**
 
-For the full list of options, run `dsrs worker --help`, `dsrs serve --help`, `dsrs gpu-generate --help` or `dsrs up` (some print an error line
-first, then the usage text). `dsrs serve` also takes the engine options listed for `gpu-generate`.
+兩台都放進 `dsrs.exe`，模型檔放在 `C:\dsrs\models\DeepSeek-V4.1-Flash`。
 
-```
-dsrs make-key link.key        # once; copy the file to both PCs and keep it secret
-```
+第二台如果沒有安裝 CUDA，到第一台的 CUDA 安裝資料夾，從 `bin\x64` 複製 `cublas64_13.dll` 和 `cublasLt64_13.dll`，放在第二台的 `dsrs.exe` 旁邊。
 
-On the second PC (use its own address on the link between the two; `0.0.0.0` is refused):
+接下來的指令都在 `C:\dsrs` 裡執行。
 
-```
-dsrs worker --listen 192.0.2.2:27850 --layers 20-39 --key-file link.key --gguf models/DeepSeek-V4.1-Flash ^
-     --seats 2 --ctx 1048576 --expert-gb 11.8 --ram-gb 48
-```
+**4. 產生連線金鑰**
 
-With two cards there, add `--devices 0+1` (each computes half of every layer; `--expert-gb` is then per card).
-
-On the first PC:
+在第一台執行：
 
 ```
-dsrs serve --listen 127.0.0.1:8095 --gguf models/DeepSeek-V4.1-Flash --remote 192.0.2.2:27850 --key-file link.key ^
-     --seats 2 --ctx 1048576 --expert-gb 16 --ram-gb 70 --draft
+.\dsrs.exe make-key link.key
 ```
 
-The server has an OpenAI-compatible HTTP API.
+把產生的 `link.key` 也複製到第二台的 `C:\dsrs`。兩台電腦靠它確認對方的身分，不要給別人。
 
-To run both as one service, copy `service.example.json` into a folder as `service.json`, edit the addresses and paths (the second PC is
-reached over SSH), then `dsrs up <folder>` and `dsrs down <folder>`.
+**5. 啟動第二台電腦**
 
-## Main options
+```
+.\dsrs.exe worker --listen 192.0.2.2:27850 --layers 20-39 --devices 0+1 --key-file link.key --gguf models/DeepSeek-V4.1-Flash --seats 2 --ctx 1048576 --expert-gb 11.8 --ram-gb 48
+```
 
-These do **not** change what is being computed (beyond floating-point rounding), only speed or capacity:
+Windows 防火牆詢問時，按「允許」。等視窗出現 `listening on` 那一行，再做下一步。
 
-| option | what it does |
+**6. 啟動第一台電腦**
+
+```
+.\dsrs.exe serve --listen 127.0.0.1:8095 --remote 192.0.2.2:27850 --key-file link.key --gguf models/DeepSeek-V4.1-Flash --seats 2 --ctx 1048576 --expert-gb 16 --ram-gb 70 --draft --pictures
+```
+
+兩台的視窗都要開著，關掉服務就停了。
+
+**7. 開始用**
+
+在第一台電腦用瀏覽器打開 `http://127.0.0.1:8095/health`，看到 `"status": "ok"` 就成功了。如果是 `"loading"`，表示還在載入，等一下再重新整理。
+
+接著在你的軟體裡設定 API 網址，API 金鑰隨便填：
+
+- 使用 OpenAI 格式的軟體，填 `http://127.0.0.1:8095/v1`
+- 使用 Claude 格式的軟體，填 `http://127.0.0.1:8095`
+
+指令裡的數字是照我的硬體設的：
+
+| 選項 | 意思 |
 |---|---|
-| `--expert-gb`, `--ram-gb` | VRAM and host memory for experts |
-| `--counts <file>` | which experts start in VRAM (`crates/ds-plan/data/deepseek-1214.counts` is an example) |
-| `--draft` | speculative windows; the full model checks every token |
-| `--draft-temp f` | for sampled replies the drafts are drawn too, at f times the temperature of the request: more of them are right, and the distribution of the text stays the same |
-| `--seats`, `--ctx` | conversations at once, and the longest one |
-| `--keep-gb`, `--keep-dir` | kept conversations in memory, and on disk (**their text is then on the disk, not encrypted**); `--keep-dir worker` keeps them on the second PC, in the folder that `dsrs worker --keep-dir` names |
+| `--expert-gb` | 每張顯示卡用幾 GB 放專家 |
+| `--ram-gb` | 用幾 GB 的記憶體放專家 |
+| `--seats` | 同時可以有幾個對話 |
+| `--ctx` | 一段對話最長可以有多少 token |
+| `--devices 0+1` | 第二台用兩張顯示卡一起算，只有一張就拿掉 |
 
-These **change the answers**. All are off unless you give them:
+不想每次開兩邊的話，把 `service.example.json` 複製成 `C:\dsrs\service.json`，改好裡面的 IP、帳號和路徑。之後在第一台執行 `.\dsrs.exe up C:\dsrs` 就會一次啟動兩台，執行 `.\dsrs.exe down C:\dsrs` 就會停止。第一台要能用 SSH 連到第二台，而且不用輸入密碼。
 
-| option | what it does |
+## 使用前要知道
+
+- **預設不用 API 金鑰就能連。** 照上面的設定，只有第一台電腦自己連得到。要開放給別台電腦，先用 `--api-keys` 設定 API 金鑰，再把 `--listen` 改成第一台的 IP。不要直接放到網際網路上，因為它沒有 HTTPS。
+- **兩台電腦之間的資料沒有加密。** 請用自己的線直接連，或只在自己家裡的網路使用。
+- **對話預設不會存到硬碟。** 用 `--keep-dir` 開啟後才會存，存下來的內容沒有加密。
+- **只支援這一個模型，也只支援 Windows。**
+
+## 更多細節
+
+<details>
+<summary><b>進階選項</b></summary>
+
+不會改變答案的選項：
+
+| 選項 | 作用 |
 |---|---|
-| `--route-sub r` | an expert that is not in VRAM gives way to a similar one that is |
-| `--miss-skip s` | an expert outside VRAM with a small weight share is left out |
-| `--read-sub s` | the same for a prompt that is read in bulk |
-| `--read-bytes` | the experts of a prompt that is read in bulk take its rows in 8 bits, as the CPU kernels do, on the tensor cores: some 20 % faster, no difference in the likelihood of 25,000 tokens of text |
-| `--dense <file>` | the large dense matrices in 4 bits (make the file with `dsrs gpu-generate --make-dense`; give it to both PCs) |
-| `--remote-f16` | rows travel between the PCs as fp16 |
+| `--draft` | 開啟「先猜，再檢查」 |
+| `--draft-temp 0.8` | 猜字時也帶一點隨機，猜對的比例比較高 |
+| `--pictures` | 開啟看圖片 |
+| `--counts 檔案` | 啟動時先把常用的專家放進顯示卡，範例是 `crates/ds-plan/data/deepseek-1214.counts` |
+| `--keep-gb` | 用幾 GB 的記憶體保留對話 |
+| `--keep-dir 資料夾` | 把對話存到硬碟，重新啟動後可以接著聊 |
+| `--api-keys 檔案` | 設定 API 金鑰，一行一個 |
 
-## Measured speed
+用一點精確度換速度的選項，預設都不開：
 
-The author's own measurements on the hardware above, both PCs over Thunderbolt, nothing else running. Yours will differ.
-
-Writing, tokens a second, with `--draft`; replies of 200 tokens to six prompts:
-
-| options | prompts | one reply | each of two replies |
-|---|---|---|---|
-| `--route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --dense` (these change answers), greedy | Chinese, English and code | 196 | 144 |
-| the same with `--draft-temp 0.8`, sampled at temperature 1 | Chinese, English and code | 193 | 139 |
-| | Chinese only | 178 | 139 |
-| none of them, greedy (an earlier version) | Chinese, English and code | 116 | 74 |
-
-Reading, with the options of the first row, one run each:
-
-| what | seconds |
+| 選項 | 作用 |
 |---|---|
-| 107,000 tokens from nothing, with `--read-bytes` | 15.6 |
-| .. without it | 18.9 |
-| 1,004,000 tokens from nothing (an earlier version, without it) | 185 |
-| behind 107,000 tokens, with `--read-bytes`: 1,000 more, 2,100, 8,000 | 0.71, 0.97, 1.76 |
-| the next turn of a conversation of 24,000 tokens after a restart, from the second PC's disk, up to the first token | 0.27 |
+| `--route-sub 0.8` | 需要的專家不在顯示卡時，改用已經在顯示卡裡、評分接近的另一個 |
+| `--miss-skip 0.16` | 不在顯示卡、影響又很小的專家，直接略過 |
+| `--read-sub 0.08` | 預填充時也用上面兩招，但只限一小部分 |
+| `--read-bytes` | 預填充時用比較粗的數字計算，大約快 20% |
+| `--dense 檔案` | 把幾個很大的矩陣壓成 4 位元。檔案要先用 `dsrs gpu-generate --make-dense` 產生，兩台都要加這個選項 |
+| `--remote-f16` | 兩台電腦之間傳的數字，精度減半 |
 
-With the options of the first row 400 questions of MMLU-Pro came out 85.5 % right (thinking on, one run).
+前面的速度，是開著 `--draft`、`--draft-temp 0.8` 和第二張表的前五項量的。只有「100 萬 token」是較早的版本，沒有開 `--read-bytes`。
 
-## Known limits
+開著 `--route-sub`、`--miss-skip`、`--read-sub` 和 `--dense`，做 400 題 MMLU-Pro（各科選擇題測驗），答對 85.5%。只測過一次，沒有和不開選項時比較。
 
-- Windows only. One model.
-- **No authentication unless you give `--api-keys FILE`.** (Without keys only requests that name this PC itself are answered; that is not
-  authentication.) Bind to `127.0.0.1`. Do not expose it to a network without keys, and put
-  nothing on the internet without your own TLS in front: the server speaks plain HTTP.
-- The link between the two PCs is authenticated with the key file but **not encrypted**. Use a private cable or network.
-- Many tests need a GPU or the model files; they are marked `#[ignore]` or skip, and name the environment variable they need
-  (`DSRS_GGUF` is the model folder).
+完整的選項清單在 `dsrs serve --help`、`dsrs worker --help` 和 `dsrs gpu-generate --help`。
 
-## Licence and credits
+</details>
 
-Copyright 2026 chien20070125-code. Apache-2.0, see [LICENSE](LICENSE). Parts were ported from MIT-licensed projects (ggml / llama.cpp, Strata, Project Maya). Their copyright
-lines are in [NOTICE.md](NOTICE.md) and in the `NOTICE.md` of the crates; read them before you redistribute.
+<details>
+<summary><b>每個資料夾是做什麼的</b></summary>
 
----
+程式都在 `crates` 裡：
 
-# 繁體中文簡介
+| 資料夾 | 內容 |
+|---|---|
+| `ds-cli` | 主程式 `dsrs`，所有指令的入口 |
+| `ds-serve` | 網路服務：接收問題、整理對話格式、送出回答 |
+| `ds-host` | 安排多個對話的先後順序 |
+| `ds-engine` | 模型計算的主要流程 |
+| `ds-cuda` | 在顯示卡上執行的計算 |
+| `ds-lane` | 用 CPU 計算不在顯示卡裡的專家 |
+| `ds-link` | 兩台電腦之間的連線 |
+| `ds-store`、`ds-alloc` | 從硬碟讀模型、管理記憶體 |
+| `ds-state` | 保存對話，讓接續時不用從頭讀 |
+| `ds-spec` | 「先猜，再檢查」的規則 |
+| `ds-sample` | 從候選的字裡選出下一個字 |
+| `ds-tok` | 把文字切成 token，再轉回文字 |
+| `ds-plan` | 決定模型的哪些部分放在哪裡 |
+| `ds-gguf`、`ds-quant` | 讀取模型檔 |
+| `ds-ref` | 模型的結構，和用來對答案的 CPU 版計算 |
+| `ds-vision` | 看圖片的 CPU 版計算，用來對答案 |
+| `ds-core` | 各部分共用的資料格式 |
+| `ds-sched`、`ds-st` | 目前主程式沒有用到 |
 
-用 Rust + CUDA 寫的推理引擎，在兩台一般 PC 上跑 DeepSeek V4.1 Flash。**非官方專案，與 DeepSeek 無關。** 不附模型權重，
-GGUF 檔要自己準備。
+很多測試需要顯示卡或模型檔，沒有的話會自動略過，或標成 `#[ignore]`。
 
-- **做法**：第一台算第 0–19 層、輸出層和草稿模型，第二台用一或兩張卡算第 20–39 層；專家權重放在顯存和鎖頁記憶體，
-  用到時搬進顯存；草稿模型先猜幾個字，完整模型一次驗證；對話會保留，接續時不必重讀。
-- **需求**：Windows 11、NVIDIA Blackwell 顯示卡（sm_120）、CUDA 13.5、Rust 1.100、Visual Studio C++ 建置工具。只測過
-  RTX 5090（128 GB 記憶體）加上 RTX 5080 + 5070 Ti（64 GB），兩台用 Thunderbolt 或 2.5 GbE 相連。
-- **建置**：`cargo build --release -p ds-cli`。**執行**：`dsrs make-key`、`dsrs worker`、`dsrs serve`，或用
-  `service.example.json` 搭配 `dsrs up` / `dsrs down`，參數見上面的英文說明和程式本身的用法說明。
-- **會改變答案的選項**（預設全部不用）：`--route-sub`、`--miss-skip`、`--read-sub`、`--read-bytes`、`--dense`、`--remote-f16`。
-- **速度**（作者在上述硬體的實測，電腦上沒有別的工作；六題，每題 200 token）：開啟四個會改變答案的選項時，單一回覆約 196 tok/s，
-  兩個同時各約 144；溫度 1 取樣時約 193 和 139（純中文 178 和 139）；都不開（較早的版本）約 116 和 74。
-  從頭讀 10.7 萬 token 約 15.6 秒（`--read-bytes`），100 萬 token 約 185 秒（較早的版本）；接在 10.7 萬 token 後面的 1,000 個新 token 約 0.7 秒。
-- **限制**：只支援 Windows；沒有給 `--api-keys` 就沒有認證，請只綁 `127.0.0.1`；兩台之間的連線有金鑰驗證但沒有加密。
-- **授權**：Apache-2.0；移植自 MIT 專案的部分見各個 `NOTICE.md`。
+</details>
+
+## 授權
+
+採用 [Apache-2.0](LICENSE) 授權：可以自由使用、修改和散布，但要保留授權和著作權聲明。部分程式改寫自 MIT 授權的專案（ggml / llama.cpp、Strata、Project Maya），清單在 [NOTICE.md](NOTICE.md)。
+
+Copyright 2026 chien20070125-code.
