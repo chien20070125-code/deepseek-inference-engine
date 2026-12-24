@@ -5,6 +5,8 @@
 //! store-bench cancel <shard.gguf> [layer]      cancel in the middle of a layer
 //! store-bench rows   <shard.gguf> [seed]       1,000 batches of 48 table rows: cold, warm, equal to ds-gguf
 //! store-bench bulk   <shard.gguf> [seed] [way...]   rows of a long prompt and of windows by the way of reading (t32, m8)
+//! store-bench files  [shard.gguf] [seed]       a few experts at a time, fetched before or not; every run wants another seed, since the file cache
+//!                                              keeps the experts of the last one (the share that came from the disk is in the table)
 //! store-bench policy                           hit rates on synthetic streams
 
 use ds_gguf::GgufSet;
@@ -231,6 +233,111 @@ fn bulk(set: &GgufSet, seed: u64, how: &[String]) -> Result<()> {
     Ok(())
 }
 
+// ---- experts from the files while text is written ----
+
+const BLOCKS: usize = 40;
+/// Experts asked for at once, all of one layer, and how often.
+const ASKED: [(usize, usize); 3] = [(1, 15), (3, 9), (60, 3)];
+
+/// Bytes that the disk has read for all programs, if Windows counts them. `volume` is the drive itself, opened without any rights.
+fn disk_bytes(volume: Option<&std::fs::File>) -> f64 {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn DeviceIoControl(dev: *mut c_void, code: u32, input: *const c_void, n_in: u32, out: *mut c_void, n_out: u32, got: *mut u32, ov: *mut c_void) -> i32;
+    }
+    const IOCTL_DISK_PERFORMANCE: u32 = 0x7_0020;
+    let (mut disk, mut got) = ([0u64; 11], 0);
+    // SAFETY: DISK_PERFORMANCE has 88 bytes and begins with the bytes read.
+    let ok = volume.is_some_and(|v| unsafe {
+        DeviceIoControl(v.as_raw_handle() as _, IOCTL_DISK_PERFORMANCE, std::ptr::null(), 0, disk.as_mut_ptr().cast(), 88, &mut got, std::ptr::null_mut()) != 0
+    });
+    if ok { disk[0] as f64 } else { f64::NAN }
+}
+
+/// Experts that are not in RAM, asked for as while text is written: 1, 3 and 60 of a layer at once, fetched a little before or not.
+fn files(set: &GgufSet, seed: u64) -> Result<()> {
+    let bytes = (0..BLOCKS).map(|l| Ok(layer_experts(set, l as u32)?.1.bytes())).collect::<Result<Vec<_>>>()?;
+    let drive = set.shards()[0].path.to_string_lossy().get(..2).map(|d| format!(r"\\.\{d}"));
+    let volume = drive.and_then(|d| std::os::windows::fs::OpenOptionsExt::access_mode(&mut std::fs::OpenOptions::new(), 0).open(d).ok());
+    let mut rng = Rng(seed);
+    // by layer: experts that this run has not asked for
+    let mut new: Vec<Vec<usize>> = vec![(0..EXPERTS as usize).collect(); BLOCKS];
+    let mut pick = |n: usize| -> Vec<(usize, usize)> {
+        let l = loop {
+            let l = (rng.next() % BLOCKS as u64) as usize;
+            if new[l].len() >= n {
+                break l;
+            }
+        };
+        let one = |_| {
+            let i = rng.next() as usize % new[l].len();
+            (l, new[l].swap_remove(i))
+        };
+        (0..n).map(one).collect()
+    };
+    let x = ExpertFiles::new(set, 0..BLOCKS, 16, 64)?;
+    // all places are in use, as they are after the first seconds
+    drop(x.get(&pick(64))?);
+    println!("16 threads, 64 places, experts of {} to {} bytes, seed {seed}; ms: median of {} calls for 1 expert, {} for 3, {} for 60", bytes.iter().min().unwrap(), bytes.iter().max().unwrap(), ASKED[0].1, ASKED[1].1, ASKED[2].1);
+    println!("get                    |  1: ms   max  GB/s |  3: ms   max  GB/s | 60: ms   max  GB/s | from the disk | a fetch: us, max");
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+    let mut again = Vec::new();
+    for before_ms in [0.0, 1.0, 2.0] {
+        let (disk, mut read, mut fetch, mut line) = (disk_bytes(volume.as_ref()), 0, Vec::new(), String::new());
+        for (n, times) in ASKED {
+            let mut took = Vec::new();
+            for _ in 0..times {
+                let want = pick(n);
+                // between two calls the threads fall asleep, as they do while a window runs
+                std::thread::sleep(std::time::Duration::from_millis(3));
+                let t0 = Instant::now();
+                if before_ms > 0.0 {
+                    for &(l, e) in &want {
+                        let t = Instant::now();
+                        x.fetch(l, e);
+                        fetch.push(ms(t) * 1e3);
+                    }
+                    while ms(t0) < before_ms {
+                        std::hint::spin_loop();
+                    }
+                }
+                let t0 = Instant::now();
+                let held = x.get(&want)?;
+                took.push((ms(t0), held.iter().map(|h| h.len()).sum::<usize>()));
+                read += took[took.len() - 1].1;
+                let t0 = Instant::now();
+                x.get(&want)?;
+                again.push(ms(t0) * 1e3 / n as f64);
+            }
+            took.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let (mid, max) = (took[took.len() / 2], took[took.len() - 1].0);
+            line += &format!(" {:7.2} {max:6.2} {:4.1} |", mid.0, mid.1 as f64 / mid.0 / 1e6);
+        }
+        fetch.sort_by(f64::total_cmp);
+        let calls = fetch.last().map_or(String::new(), |max| format!("{:.1}, {max:.1}", fetch[fetch.len() / 2]));
+        let name = if before_ms > 0.0 { format!("fetched {before_ms} ms before") } else { "not fetched".into() };
+        println!("{name:<23}|{line} {:11.0} % | {calls}", (disk_bytes(volume.as_ref()) - disk) / read as f64 * 100.0);
+    }
+    again.sort_by(f64::total_cmp);
+    println!("an expert that is in a place: median {:.2} us, max {:.2}", again[again.len() / 2], again[again.len() - 1]);
+    let mut same = 0;
+    for _ in 0..10 {
+        let one = pick(1);
+        let held = x.get(&one)?;
+        let (ts, layout) = layer_experts(set, one[0].0 as u32)?;
+        let equal = |(t, (at, len)): (&ds_gguf::TensorInfo, (usize, usize))| -> Result<bool> {
+            let mut want = vec![0; len];
+            set.read_expert_into(t, one[0].1 as u64, &mut want)?;
+            Ok(want == held[0][at..at + len])
+        };
+        same += ts.into_iter().zip(layout.parts()).map(equal).collect::<Result<Vec<_>>>()?.iter().all(|&b| b) as u32;
+    }
+    println!("experts equal to ds-gguf's bytes: {same} of 10");
+    if same == 10 { Ok(()) } else { Err(Error::Bad("mismatch".into())) }
+}
+
 // ---- synthetic expert streams ----
 
 const LAYERS: usize = 20;
@@ -399,21 +506,22 @@ fn main() {
             policy();
             return Ok(());
         }
-        let (Some(cmd), Some(path)) = (args.first(), args.get(1)) else {
-            return Err(Error::Bad("usage: store-bench load|verify|cancel|rows|bulk <shard.gguf> [...] | policy".into()));
+        let (Some(cmd), Some(path)) = (args.first(), args.get(1).map(String::as_str)) else {
+            return Err(Error::Bad("usage: store-bench load|verify|cancel|rows|bulk <shard.gguf> [...] | files <shard.gguf> [seed] | policy".into()));
         };
         let set = if path.contains('+') { GgufSet::open_paths(&path.split('+').collect::<Vec<_>>())? } else { GgufSet::open(path)? };
         if cmd == "bulk" {
             let seed = args.get(2).map_or(Ok(1), |a| a.parse().map_err(|_| Error::Bad(format!("not a number: {a}"))))?;
             return bulk(&set, seed, &args[3.min(args.len())..]);
         }
-        let nums: Vec<u64> = args[2..].iter().map(|a| a.parse().map_err(|_| Error::Bad(format!("not a number: {a}")))).collect::<Result<_>>()?;
+        let nums: Vec<u64> = args[2.min(args.len())..].iter().map(|a| a.parse().map_err(|_| Error::Bad(format!("not a number: {a}")))).collect::<Result<_>>()?;
         let layers = |d: &[u32]| if nums.is_empty() { d.to_vec() } else { nums.iter().map(|&n| n as u32).collect() };
         match cmd.as_str() {
             "load" => load(&set, &layers(&[3, 11, 27])),
             "verify" => verify(&set, &layers(&[0, 19])),
             "cancel" => cancel_one(&set, layers(&[25])[0]),
             "rows" => rows(&set, nums.first().copied().unwrap_or(1)),
+            "files" => files(&set, nums.first().copied().unwrap_or(1)),
             _ => Err(Error::Bad(format!("unknown command {cmd}"))),
         }
     };

@@ -121,7 +121,9 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     }
     let listen = listen.ok_or("--listen is required")?;
     let (gguf, opts, rules) = super::gencli::engine_args(&rest)?;
-    let opts = ds_engine::EngineOpts { seats, ..opts };
+    // a picture takes up to 1.4 GB of VRAM while it is encoded, and those that were encoded stay in RAM
+    let (leave_ram, leave_vram) = if api.images { (1e9, 1_400_000_000) } else { (0.0, 0) };
+    let opts = ds_engine::EngineOpts { seats, leave_ram: (keep_gb * 1e9 + leave_ram) as u64, leave_vram, ..opts };
     let far = keep_dir.as_deref() == Some(Path::new("worker"));
     if far && opts.remote.is_none() {
         return Err("--keep-dir worker: there is no worker without --remote (a folder of this name is .\\worker)".into());

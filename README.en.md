@@ -1,18 +1,18 @@
-# DeepSeek inference engine for two PCs
+# DeepSeek inference engine for one or two PCs
 
 [繁體中文](README.md)
 
-A Rust + CUDA inference engine for DeepSeek V4.1 Flash on two consumer PCs.
+A Rust + CUDA inference engine for DeepSeek V4.1 Flash on consumer PCs: fastest on two, and it also runs on one.
 
 **Unofficial. Not affiliated with or endorsed by DeepSeek.** No model weights are included: you bring the GGUF files.
 
-It is one person's engine, built for and measured on one hardware setup. It is not a general runtime: it runs this one model, on NVIDIA
+It is one person's engine, built around the author's two PCs; other hardware was measured by emulating it there. It is not a general runtime: it runs this one model, on NVIDIA
 Blackwell cards, on Windows. The crates are named `ds-*` and the program is `dsrs`.
 
 ## The idea
 
-The model is too large for one consumer card, so two PCs share it. The first PC computes layers 0-19, the output head and the drafter;
-the second computes layers 20-39 on one or two cards. Routed experts are kept in VRAM or in page-locked RAM (any that fit in neither are
+The model is too large for one consumer card, so most of it waits in RAM or on the disk. One PC can run all of it. With two, the first computes layers 0-19,
+the output head and the drafter; the second computes layers 20-39 on one or two cards. Routed experts are kept in VRAM or in page-locked RAM (any that fit in neither are
 read from the files), and the ones in use move into VRAM. A small drafter guesses several tokens ahead and the full model checks them in one window.
 Conversations are kept, so a follow-up request does not read the whole history again.
 
@@ -38,17 +38,20 @@ flowchart LR
 
 - Windows 11.
 - NVIDIA Blackwell cards (`sm_120`).
+- About 260 GB of disk for the model on each PC, and a current NVIDIA driver.
 - CUDA 13.5, with `CUDA_PATH` set, to build. A PC that only runs the program needs `cublas64_13.dll` and `cublasLt64_13.dll` beside
   `dsrs.exe`.
-- Rust 1.100 and the Visual Studio C++ build tools.
-- Tested: an RTX 5090 with 128 GB of RAM, and an RTX 5080 + RTX 5070 Ti with 64 GB, linked by Thunderbolt or 2.5 GbE.
-  Other hardware is untested.
+- To build only: Rust 1.100 and the Visual Studio C++ build tools.
+- The author's hardware: an RTX 5090 with 128 GB of RAM, and an RTX 5080 + RTX 5070 Ti with 64 GB, linked by Thunderbolt or 2.5 GbE;
+  both PCs have a Core Ultra 7 270K Plus (24 cores).
+  One PC is enough, and less hardware works too: see "On less hardware".
 - A folder with the GGUF files of the model: the shards `*-NNNNN-of-MMMMM.gguf`, `*DSpark.gguf` for `--draft`, and `mmproj*.gguf` for
-  `--pictures`. Both PCs need the model. Development used a 40-block 1214 `IQ2_XXS` set; other quantisations may not load.
+  `--pictures`. With two PCs, both need them. Development used a 40-block 1214 `IQ2_XXS` set; other quantisations may not load.
 
 ## Build
 
-The compiled program is in [Releases](../../releases); with it, CUDA 13.5 is needed on one PC only, for the two DLLs named above.
+The compiled program is in [Releases](../../releases); with it, install CUDA 13.5 on the first (or only) PC; a second PC
+needs only the two DLLs named above, copied from the first.
 To build it yourself:
 
 ```
@@ -63,18 +66,25 @@ the compiled kernels for other checkouts.
 For the full list of options, run `dsrs worker --help`, `dsrs serve --help`, `dsrs gpu-generate --help` or `dsrs up` (some print an error line
 first, then the usage text). `dsrs serve` also takes the engine options listed for `gpu-generate`.
 
+These steps are for two PCs. With one, leave out the key and the second PC, and use the command under "One PC" below.
+
+Run the commands in Command Prompt (`cmd`), in the folder of `dsrs.exe`: PowerShell does not know the `^` at the end of a line.
+
 ```
-dsrs make-key link.key        # once; copy the file to both PCs and keep it secret
+dsrs make-key link.key
 ```
+
+Do this once, copy the file to both PCs and keep it secret.
 
 On the second PC (use its own address on the link between the two; `0.0.0.0` is refused):
 
 ```
-dsrs worker --listen 192.0.2.2:27850 --layers 20-39 --key-file link.key --gguf models/DeepSeek-V4.1-Flash ^
+dsrs worker --listen 192.0.2.2:27850 --layers 20-39 --devices 0+1 --key-file link.key --gguf models/DeepSeek-V4.1-Flash ^
      --seats 2 --ctx 1048576 --expert-gb 11.8 --ram-gb 48
 ```
 
-Wait for its line `listening on ..` before you start the first PC. With two cards there, add `--devices 0+1` (each computes half of every layer; `--expert-gb` is then per card).
+This is for two cards of 16 GB in the second PC: each computes half of every layer, and `--expert-gb` is per card. With one card leave out
+`--devices 0+1` and lower `--expert-gb` (see "The author's own settings"). Wait for its line `listening on ..` before you start the first PC.
 
 On the first PC:
 
@@ -129,7 +139,7 @@ Writing, tokens a second. Averages of 32 to 48 replies of 300 tokens each (8 to 
 
 These are the speeds of version 0.0.2. Since that version a long conversation costs little speed; 0.0.1 is almost 20 % slower behind 300,000 tokens.
 
-With the commands of this page, which use no option that changes answers, it writes (4 to 8 replies each): Chinese 134 tok/s, English 121 tok/s,
+With the two commands under "Run", which use no option that changes answers, it writes (4 to 8 replies each): Chinese 134 tok/s, English 121 tok/s,
 code 144 tok/s; for each of two at once 111, 89 and 107 tok/s.
 
 Reading a prompt (prefill), with the options of the writing table, ordinary text that was never read before. Averages of 3 to 5 runs:
@@ -145,6 +155,103 @@ Reading a prompt (prefill), with the options of the writing table, ordinary text
 After a restart, the next turn of a conversation of 24,000 tokens has its first token after 0.27 s (from the second PC's disk).
 
 With `--route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --dense`, 400 questions of MMLU-Pro came out 85.5 % right (thinking on, one run).
+
+### On less hardware
+
+Every column was measured. The author owns only the hardware of the last column of the second table; the other set-ups were emulated on it: cards that are not in a set-up were left idle, and the surplus RAM was locked by another program. CPU and disks stayed the same.
+
+**One PC, cards of 16 GB**
+
+|  | 5070 Ti<br>32 GB of RAM | 5070 Ti<br>64 GB of RAM | 5080<br>64 GB of RAM | 5070 Ti + 5080<br>64 GB of RAM |
+|---|---:|---:|---:|---:|
+| experts in VRAM | 7 GB (5%) | 7 GB (5%) | 7 GB (5%) | 18 GB (14%) |
+| experts in RAM | 18 GB (14%) | 48 GB (36%) | 48 GB (36%) | 48 GB (36%) |
+| experts only on the disk | 108 GB (82%) | 78 GB (59%) | 78 GB (59%) | 68 GB (52%) |
+| writing Chinese | **29 tok/s** (−83%) | **47 tok/s** (−73%) | **47 tok/s** (−73%) | **67 tok/s** (−61%) |
+| writing English | **21 tok/s** (−88%) | **36 tok/s** (−79%) | **35 tok/s** (−79%) | **48 tok/s** (−71%) |
+| writing code | **21 tok/s** (−90%) | **34 tok/s** (−84%) | **34 tok/s** (−84%) | **40 tok/s** (−82%) |
+| prefill<br>of 9,300 tokens | **260 tok/s** (−94%) | **300 tok/s** (−93%) | **290 tok/s** (−94%) | **340 tok/s** (−92%) |
+| first token of a short question | 3.4 s | 1.6 s | 1.7 s | 1.5 s |
+
+**With an RTX 5090**
+
+|  | 5090<br>64 GB of RAM | 5090<br>128 GB of RAM | two PCs<br>5090, 64 GB<br>5070 Ti, 64 GB | the author's two PCs<br>5090, 128 GB<br>5080 + 5070 Ti, 64 GB |
+|---|---:|---:|---:|---:|
+| experts in VRAM | 21 GB (16%) | 21 GB (16%) | 26 GB (20%) | 40 GB (30%) |
+| experts in RAM | 48 GB (36%) | 104 GB (79%) | 96 GB (73%) | 111 GB (84%) |
+| experts only on the disk | 65 GB (49%) | 9 GB (7%) | 13 GB (10%) | 0 GB |
+| writing Chinese | **72 tok/s** (−58%) | **114 tok/s** (−35%) | **121 tok/s** (−31%) | **174 tok/s** |
+| writing English | **46 tok/s** (−72%) | **88 tok/s** (−47%) | **113 tok/s** (−32%) | **167 tok/s** |
+| writing code | **40 tok/s** (−82%) | **85 tok/s** (−61%) | **145 tok/s** (−33%) | **216 tok/s** |
+| prefill<br>of 9,300 tokens | **710 tok/s** (−84%) | **1,900 tok/s** (−58%) | **2,800 tok/s** (−38%) | **4,500 tok/s** |
+| first token of a short question | 1.2 s | 0.4 s | 0.3 s | 0.2 s |
+
+- In the four rows of speeds the percentages are the difference from the author's own set-up, in the first three rows shares of all experts (132 GB). Every column adds up to more than 132 GB, the author's most of all, because some experts are held both in VRAM and in RAM.
+- A new conversation, one user, with `--route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --read-bytes --dense`; `--draft --draft-temp 0.8` on the set-ups with two PCs only.
+- Each speed of writing is the average of 2 to 12 replies of up to 300 tokens (32 to 48 for the author's set-up); from one question to another it varies by 10 to 20%. Prefill was measured once.
+
+What the tables show:
+
+1. **RAM matters most.** Twice the RAM makes writing Chinese some 60% faster: a 5070 Ti goes from 29 to 47 tok/s with 64 GB instead of 32, a 5090 from 72 to 114 with 128 instead of 64, and is about twice as fast in English and code.
+2. **Of the card, its memory counts.** A 5070 Ti and a 5080 both have 16 GB, hold the same experts and are equally fast. With 64 GB of RAM a 5090 (32 GB) writes Chinese some 50% faster than either (47 to 72 tok/s), English 30% and code less than 20%.
+3. **The CPU and the disk have to be fast, too.** Experts that are not in VRAM, and are not replaced or left out either, are mostly computed by the CPU; those that are only on the disk have to be read first, some 2.6 ms for one. On one PC with 64 GB of RAM some 40% of the time of a reply is the CPU and some 30% is waiting for the disk. Every column was measured with a Core Ultra 7 270K Plus (24 cores) and PCIe 4.0 NVMe disks.
+4. **The smaller the card, the more the speed options change the answers, in Chinese most of all.** Compared with the same run without `--route-sub` and `--miss-skip`, the average probability of the right next token in test texts shows no measurable difference on the author's set-up (37,000 tokens); it is 1.6% lower on one RTX 5090 and 3.5% lower on a 16 GB card (5,000 tokens each), where 40% of the experts that the model asks for are replaced or left out. Chinese text alone loses 2.6% and 7.5%, English and code about 1%.
+5. **On one PC leave out `--draft`.** Its 7.7 GB of VRAM are worth more as room for experts.
+
+### The author's own settings
+
+| item | in daily use |
+|---|---:|
+| model | DeepSeek V4.1 Flash 1214, `IQ2_XXS` (2.00 bits a weight, not counting the Engram table) |
+| files | 249 GB |
+| experts (all 120 tensors) | `IQ1_M` 60 + `IQ2_XXS` 42 + `IQ2_XS` 18 (132 GB) |
+| Engram table | `IQ4_NL` (110.6 GB), always on the disk |
+| drafter | 8.5 GB (its file) |
+| first PC | layers 0-19, experts: 16 GB on the RTX 5090, 63 GB in RAM |
+| second PC | layers 20-39, experts: 11.8 GB each on the RTX 5080 and the RTX 5070 Ti, 48 GB in RAM |
+| conversations | two at once, up to a million tokens each |
+| accuracy | 85.5% of 400 questions of MMLU-Pro (one run, before `--read-bytes` existed) |
+
+On the second PC (addresses and paths are examples, everything else is as in daily use):
+
+```
+dsrs worker --listen 192.0.2.2:27850 --layers 20-39 --devices 0+1 --key-file link.key --gguf models/DeepSeek-V4.1-Flash ^
+     --seats 2 --ctx 1048576 --expert-gb 11.8 --ram-gb 48 --counts deepseek-1214.counts --dense dense4.bin --keep-dir keep
+```
+
+On the first PC:
+
+```
+dsrs serve --listen 127.0.0.1:8095 --remote 192.0.2.2:27850 --remote-wait 120 --key-file link.key --gguf models/DeepSeek-V4.1-Flash ^
+     --seats 2 --ctx 1048576 --expert-gb 16 --ram-gb 70 --counts deepseek-1214.counts --draft --draft-temp 0.8 --route-sub 0.8 --miss-skip 0.16 ^
+     --read-sub 0.08 --read-bytes --read-from 48 --dense dense4.bin --pictures --keep-dir worker --keep-disk-gb 40
+```
+
+- `deepseek-1214.counts` is in the downloaded zip, and in the source as `crates/ds-plan/data/deepseek-1214.counts`.
+- You make `dense4.bin` yourself (`dsrs gpu-generate --make-dense`, which needs a card with 32 GB of VRAM). Without it leave out `--dense dense4.bin`.
+- The column "two PCs: 5090, 64 GB; 5070 Ti, 64 GB" was measured with these changes: `--ram-gb 48 --keep-gb 2` on the first PC; no `--devices 0+1` and `--expert-gb 10.3` on the second; `--seats 1 --ctx 131072` on both, without `--pictures` and `--keep-dir`. Without `dense4.bin` take another 0.4 off `--expert-gb` on both.
+
+### One PC
+
+No second PC and no `link.key`. For an RTX 5090 with 128 GB of RAM:
+
+```
+dsrs serve --listen 127.0.0.1:8095 --gguf models/DeepSeek-V4.1-Flash --seats 1 --ctx 131072 --expert-gb 20.3 --ram-gb 104 --keep-gb 2 ^
+     --counts deepseek-1214.counts --route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --read-bytes --read-from 48
+```
+
+For other hardware change two numbers of this command:
+
+| hardware | `--expert-gb` | `--ram-gb` |
+|---|---:|---:|
+| 5070 Ti or 5080, 32 GB of RAM | 6.1 | 18 |
+| 5070 Ti or 5080, 64 GB of RAM | 6.1 | 48 |
+| 5070 Ti + 5080, 64 GB of RAM (add `--devices 0+1`) | 8.7 | 48 |
+| 5090, 64 GB of RAM | 20.3 | 48 |
+
+- `--route-sub`, `--miss-skip`, `--read-sub` and `--read-bytes` change the answers, most of all on a 16 GB card (point 4 of "On less hardware"). Leave them out if you do not want that; writing then runs at a little over 40% of the speed with 64 GB of RAM and at some 55% with 128 GB (measured on an RTX 5090). With 64 GB of RAM or less `--read-sub 0.08` saves hardly any time.
+- The speeds in the tables were measured with `--dense dense4.bin` too. If you have that file, add the option and 0.7 to `--expert-gb` (0.4 in the row with two cards).
+- For pictures add `--pictures` and take 1.4 off `--expert-gb`; this combination has not been tested.
 
 ## Known limits
 

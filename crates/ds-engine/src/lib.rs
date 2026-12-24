@@ -103,6 +103,10 @@ pub struct EngineOpts {
     pub remote: Option<RemoteOpts>,
     /// Host RAM for expert copies of all stages together, shared out like `expert_bytes`.
     pub ram_bytes: usize,
+    /// What the caller will still take for itself after the engine has loaded, of the RAM and of the VRAM of the first card (`dsrs serve`: conversations and pictures). It
+    /// counts only where some experts are only in the files: then the engine takes most of what is free, for experts that were read last and for work memory.
+    pub leave_ram: u64,
+    pub leave_vram: usize,
     /// Threads of the CPU expert kernels; 0 = all CPUs but four, and each thread keeps its CPU.
     pub threads: usize,
     /// Tests: a graph per layer, needed for traces and layer inputs.
@@ -126,7 +130,7 @@ pub struct EngineOpts {
 
 impl Default for EngineOpts {
     fn default() -> Self {
-        EngineOpts { split: Vec::new(), expert_bytes: 16_000_000_000, max_pos: 4096, seats: 1, draft: false, ix_topk: None, remote: None, ram_bytes: 80_000_000_000, threads: 0, per_layer: false, devices: vec![0], counts: None, read_from: 80, read_block: 32768, sub: Sub::default(), dense: None }
+        EngineOpts { split: Vec::new(), expert_bytes: 16_000_000_000, max_pos: 4096, seats: 1, draft: false, ix_topk: None, remote: None, ram_bytes: 80_000_000_000, leave_ram: 0, leave_vram: 0, threads: 0, per_layer: false, devices: vec![0], counts: None, read_from: 80, read_block: 32768, sub: Sub::default(), dense: None }
     }
 }
 
@@ -265,7 +269,7 @@ impl Engine {
             }
         }
         progress(&format!("model headers{}: {:.1} s", if remote.is_some() { " and the worker's answer" } else { "" }, took()));
-        let stages = build_stages(&host, &cuts, &[], &StageOpts { max_pos: o.max_pos, seats: o.seats, expert_bytes: o.expert_bytes, ram_bytes: o.ram_bytes, threads: o.threads, per_layer: o.per_layer, devices: o.devices.clone(), counts: o.counts.clone(), dense: o.dense.clone() }, progress)?;
+        let stages = build_stages(&host, &cuts, &[], &StageOpts { max_pos: o.max_pos, seats: o.seats, expert_bytes: o.expert_bytes, ram_bytes: o.ram_bytes, leave_ram: o.leave_ram, leave_vram: o.leave_vram, threads: o.threads, per_layer: o.per_layer, devices: o.devices.clone(), counts: o.counts.clone(), dense: o.dense.clone() }, progress)?;
         took();
         let out = host.set.require_tensor("output.weight").map_err(|e| e.to_string())?;
         let norm = host.set.require_tensor("output_norm.weight").map_err(|e| e.to_string())?;

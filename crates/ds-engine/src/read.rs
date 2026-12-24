@@ -1060,9 +1060,31 @@ impl Stage {
         };
         self.rest();
         // (room for the row before an odd position too, or the first row would be a block of its own: [`cut_even`])
-        let most = block.min(end - first + first % 2);
-        let whole = (most, most.min(SLICES[2]), LANDING[0]);
+        let mut most = block.min(end - first + first % 2);
+        let sizes = |b: usize| (b, b.min(SLICES[2]), LANDING[0]);
         let bytes = |(b, s, g): (usize, usize, i32)| parts(b, s, g, (comp, blocks)).iter().sum::<usize>();
+        // Where some experts are only in the files, every block brings those anew, 9 MB each: a block should have many rows. A loan would be small, because only a tenth
+        // of the slots can be lent (`Experts::new`).
+        if !soon && self.layers.start < src && self.maker.is_none() && self.experts.any_in_files() {
+            let all = |b: usize| {
+                let (b, s, g) = sizes(b);
+                parts(b, s, g, longest).iter().sum::<usize>()
+            };
+            let rows = block.min(self.max_pos);
+            // one that a read has made just for its own few rows, when neither this one nor a loan was to be had, does not stay
+            let least = all(1024.min(rows));
+            self.cards.iter_mut().for_each(|c| c.room = c.room.take().filter(|r| r.len() >= least));
+            let room = self.own_room(rows, all)?;
+            if room > 0 && bytes(sizes(most)) > room {
+                let (mut fits, mut over) = (1, most);
+                while over - fits > 1 {
+                    let m = (fits + over) / 2;
+                    *if bytes(sizes(m)) <= room { &mut fits } else { &mut over } = m;
+                }
+                most = fits;
+            }
+        }
+        let whole = sizes(most);
         // Memory of their own that the cards have kept from an earlier read is worth more than a loan: where host memory cannot hold every expert, some 250 of them
         // have to be written back before each loan (43 to 53 ms on the worker), and the slots that can be lent then do not even lie together.
         let kept = self.cards.iter().all(|c| c.room.as_ref().is_some_and(|r| r.len() >= bytes(whole)));
@@ -1156,6 +1178,35 @@ impl Stage {
         self.job = Some(Job { seat, span, block: b, slice: s, sides, meet, lent, engram, entries, pointed, going: None, begun: false, running: false });
         self.read_times.room += t0.elapsed().as_secs_f64();
         Ok(Some(cuts))
+    }
+
+    /// Work memory of the cards' own, made at the first call for blocks of up to `rows` rows, or as many as there is VRAM for (`bytes`: what such a block takes). Returns
+    /// how much each card has; 0: not even enough for 256 rows.
+    fn own_room(&mut self, rows: usize, bytes: impl Fn(usize) -> usize) -> Result<usize, String> {
+        /// VRAM that stays free: for the code of kernels that have not run yet, and for what else a card has to do.
+        const LEAVE: usize = 600 << 20;
+        if self.cards.iter().any(|c| c.room.is_none()) {
+            let mut free = usize::MAX;
+            for c in &self.cards {
+                free = free.min((ds_cuda::device_info(c.device()).map_err(|e| e.to_string())?.free_mib as usize) << 20);
+            }
+            let fits = |b: usize| bytes(b) + LEAVE + self.leave_vram <= free;
+            let (mut b, mut over) = (256.min(rows), rows + 1);
+            if !fits(b) {
+                return Ok(0);
+            }
+            while over - b > 1 {
+                let m = (b + over) / 2;
+                *if fits(m) { &mut b } else { &mut over } = m;
+            }
+            for k in 0..self.cards.len() {
+                self.card(k)?;
+                self.cards[k].room = Some(DevBuf::new(bytes(b)).map_err(|e| format!("no room for reads of {b} rows a block: {e}"))?);
+            }
+            self.card(0)?;
+            crate::log(|| format!("  {:.0} MB a card for reads of up to {b} rows a block, of {:.0} MB free", bytes(b) as f64 / 1e6, free as f64 / 1e6));
+        }
+        Ok(self.cards.iter().filter_map(|c| c.room.as_ref()).map(|r| r.len()).min().unwrap_or(0))
     }
 
     /// A layer of the read is about to run. Before the first one: its tokens count from now on, and it finds the experts that have come since the last window.

@@ -425,7 +425,7 @@ fn layer_1() -> (StageGpu, layer_support::Dump, ds_gguf::GgufSet, Vec<DevBuf>) {
     (st, dump, set, blobs)
 }
 
-/// An Engram layer whose table rows come while the graph runs, and so late that it gave up: the same bits each time. When they cannot be
+/// An Engram layer whose table rows come while the graph runs, and so late that it gave up: the same bits each time, and also when the host's experts do. When rows cannot be
 /// read, that is the window's error, and it does not disturb the next one.
 #[test]
 #[ignore = "needs the model and a dump of layer 1 from dsrs layer-dump (runs/layer/dump or DSRS_LAYER_DUMP); run with -- --ignored"]
@@ -439,13 +439,16 @@ fn table_rows_may_come_late() {
         b
     };
     let mut first: Vec<Vec<f32>> = Vec::new();
-    let mut run = |k: usize, n: usize, after: Option<Duration>| {
+    let mut run = |k: usize, n: usize, after: Option<Duration>, slow: bool| {
         let p0 = k * n;
         let rec = |name: &str, len: usize| (p0..p0 + n).flat_map(|p| dump.rec(name, p, len).unwrap()).collect::<Vec<f32>>();
         let mut eng = Later { rows: (p0..p0 + n).flat_map(|p| dump.engram_rows[p].iter().map(|&r| read(r))).collect(), after, thread: None };
         let (mut picks, mut asked, t0) = (Vec::new(), 0, Instant::now());
         let out = st.run(&Row::run(p0, n)[..n], &rec("h_in", HC * D), &rec("pre_in", HC), &mut eng, &mut picks, &mut |_: Miss, y: &mut [f32]| {
             asked += 1;
+            if slow && asked == 1 {
+                std::thread::sleep(Duration::from_millis(1900));
+            }
             y[..n * D].fill(0.25);
             Ok(())
         }, &mut WindowTime::default());
@@ -456,14 +459,14 @@ fn table_rows_may_come_late() {
         for k in 0..dump.positions / n {
             let what = format!("round {round}, window {k}");
             // in the last round one window comes too late, and one never
-            let after = if round == 4 && k == 2 { 900 } else { ms };
+            let after = if round == 4 && k == 2 { 1900 } else { ms };
             if round == 4 && k == 4 {
-                assert_eq!(run(k, n, None).0.unwrap_err(), "no such file", "{what}");
+                assert_eq!(run(k, n, None, false).0.unwrap_err(), "no such file", "{what}");
             }
-            let (h, asked, time) = run(k, n, Some(Duration::from_millis(after)));
+            let (h, asked, time) = run(k, n, Some(Duration::from_millis(after)), false);
             let h = h.unwrap_or_else(|e| panic!("{what}: {e}"));
             assert!(time >= Duration::from_millis(after), "{what}: done in {time:?}, before its rows were there");
-            assert!(after < 900 || asked == 2, "{what}: {asked} questions for the host in two runs");
+            assert!(after < 1900 || asked == 2, "{what}: {asked} questions for the host in two runs");
             match first.get(k) {
                 Some(f) => assert!(f.iter().zip(&h).all(|(a, b)| a.to_bits() == b.to_bits()), "{what}: other bits"),
                 None => first.push(h),
@@ -471,6 +474,10 @@ fn table_rows_may_come_late() {
         }
     }
     assert!(first.len() > 4 && first.iter().flatten().all(|v| v.is_finite()));
+    // the host's experts too may come too late: the graph gives up, and runs once more
+    let (h, asked, _) = run(2, n, Some(Duration::ZERO), true);
+    assert_eq!(asked, 2, "questions for the host in two runs");
+    assert!(first[2].iter().zip(&h.unwrap()).all(|(a, b)| a.to_bits() == b.to_bits()), "late experts: other bits");
 }
 
 /// The writer asks for all logits of a row while the graph of the next window waits for that same thread. The first time too: a kernel that CUDA only loads then would wait for the graph.
@@ -581,7 +588,7 @@ fn the_second_product_is_made_ahead() {
     // rows that never come are the window's error; rows that come after the graph gave up make it run again
     let want = run(&mut plain, 0, 2, ms(0, 0)).unwrap();
     assert_eq!(run(&mut st, 0, 2, [Some(Duration::ZERO), None]).unwrap_err(), "no such file");
-    let got = run(&mut st, 0, 2, ms(0, 900)).unwrap();
+    let got = run(&mut st, 0, 2, ms(0, 1900)).unwrap();
     assert!(got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()), "table rows that come too late: other bits");
     println!("{windows} windows");
 }

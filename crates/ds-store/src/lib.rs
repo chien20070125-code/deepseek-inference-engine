@@ -3,11 +3,13 @@
 //! * [`read_ranges`]: byte ranges of GGUF shards into caller memory, unbuffered overlapped reads (Windows).
 //! * [`ExpertArena`]: one blob per expert (gate | up | down) in pieces of host memory.
 //! * [`ExpertCache`]: which experts sit in which VRAM slot; returns the copies to do.
+//! * [`ExpertFiles`]: a few experts at a time straight from the files, and places for those that were used last or will be next.
 //! * [`RowReader`]: Engram / PLE table rows, buffered reads, 256 MB row cache, start and wait separate; long prompts through a mapping
 //!   if asked for.
 
 mod cache;
 mod experts;
+mod files;
 mod loader;
 mod map;
 mod mem;
@@ -16,8 +18,9 @@ mod win;
 
 pub use cache::{CacheConfig, ClassCfg, Copy, ExpertCache, Save, NO_SLOT};
 pub use experts::{layer_experts, BlobLayout, ExpertArena, BLOB_ALIGN, MATRIX_ALIGN, MAX_PIECE};
+pub use files::{ExpertFiles, Held};
 pub use loader::{load_tensors, read_ranges, FileRead, LoadOpts, LoadStats};
-pub use mem::{HostMem, PageMem};
+pub use mem::{available_ram, HostMem, PageMem};
 pub use rows::{RowReader, RowSink, RowTicket, ROW_CACHE_BYTES, ROW_THREADS};
 
 #[derive(Debug)]

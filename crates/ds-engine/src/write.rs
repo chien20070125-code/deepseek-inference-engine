@@ -510,8 +510,8 @@ impl Writer {
                 }
                 if std::mem::take(&mut r.wish) {
                     let (y, c, pos) = (*r.tokens.last().unwrap(), r.rounds.config, r.pos());
-                    // a window alone, or a text whose drafts are often wrong, uses no more than the first ones
-                    let most = if shared || r.rounds.first_ok() < c.skip_below { c.max_drafts } else { BLOCK };
+                    // a window alone, or a text whose drafts are often wrong, uses no more than the first ones; guesses use the others
+                    let most = if shared || c.guess_rows == 0 || r.rounds.first_ok() < c.skip_below { c.max_drafts } else { BLOCK };
                     let draw = (r.temp > 0.0).then(|| (r.temp, std::array::from_fn(|i| uniform(r.seed, (pos + 1 + i) as u64, Stream::Draft))));
                     d.start(r.seat, pos, y, &s.host.embed(y)?, c.least(), most, draw)?;
                     self.draft = Some((r.seat, pos));

@@ -7,15 +7,22 @@
 int32_t dsc_fail_(cudaError_t e, const char* where);
 #define CK(call) do { cudaError_t e_ = (call); if (e_ != cudaSuccess) return dsc_fail_(e_, #call); } while (0)
 
-extern "C" int32_t dsc_malloc(void** out, uint64_t bytes) { CK(cudaMalloc(out, bytes)); return 0; }
+// Of an allocation that fails, whose caller may do with less or with other memory: the runtime keeps the error as the thread's last one, and the check behind the next
+// launch would find it there.
+static int32_t failed_alloc(cudaError_t e, const char* where) {
+    if (e == cudaSuccess) return 0;
+    (void) cudaGetLastError();
+    return dsc_fail_(e, where);
+}
+
+extern "C" int32_t dsc_malloc(void** out, uint64_t bytes) { return failed_alloc(cudaMalloc(out, bytes), "cudaMalloc"); }
 extern "C" int32_t dsc_free(void* p) { CK(cudaFree(p)); return 0; }
 extern "C" int32_t dsc_h2d(void* dst, const void* src, uint64_t n) { CK(cudaMemcpy(dst, src, n, cudaMemcpyHostToDevice)); return 0; }
 extern "C" int32_t dsc_d2h(void* dst, const void* src, uint64_t n) { CK(cudaMemcpy(dst, src, n, cudaMemcpyDeviceToHost)); return 0; }
 extern "C" int32_t dsc_sync(void) { CK(cudaDeviceSynchronize()); return 0; }
 
 extern "C" int32_t dsc_host_alloc(void** out, uint64_t bytes) {
-    CK(cudaHostAlloc(out, bytes, cudaHostAllocMapped | cudaHostAllocPortable));
-    return 0;
+    return failed_alloc(cudaHostAlloc(out, bytes, cudaHostAllocMapped | cudaHostAllocPortable), "cudaHostAlloc");
 }
 extern "C" int32_t dsc_host_free(void* p) { CK(cudaFreeHost(p)); return 0; }
 

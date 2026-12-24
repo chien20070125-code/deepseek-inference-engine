@@ -101,7 +101,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     if !devices.is_empty() && devices.len() != cuts.len() - 1 {
         return Err(format!("--devices: {} entries for {} stages", devices.len(), cuts.len() - 1));
     }
-    let mut stages = build_stages(&host, &cuts, &devices, &StageOpts { max_pos: ctx, seats, expert_bytes: (expert_gb * 1e9) as usize, ram_bytes: (ram_gb * 1e9) as usize, threads, per_layer: false, devices: vec![0], counts, dense }, &mut |s| eprintln!("{s}"))?;
+    let mut stages = build_stages(&host, &cuts, &devices, &StageOpts { max_pos: ctx, seats, expert_bytes: (expert_gb * 1e9) as usize, ram_bytes: (ram_gb * 1e9) as usize, leave_ram: 0, leave_vram: 0, threads, per_layer: false, devices: vec![0], counts, dense }, &mut |s| eprintln!("{s}"))?;
     let listener = ds_link::Listener::bind(&listen, cfg.clone()).map_err(|e| format!("listen on {listen:?}: {e}"))?;
     eprintln!("worker: layers {layers:?}, listening on {}", listen.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", "));
     if let Some(d) = &keep_dir {

@@ -26,7 +26,7 @@ extern "C" {
 // whoever has read a number puts that back. The next window writes to the place only after both cards are through this one.
 #define TRK_SWAP_REC (DSL_TMAX * 32)                     // floats of a block's record: 32 sums a row
 #define TRK_SWAP_NONE 0x7fedcafeu
-#define TRK_SWAP_WAIT 2000000000ll                       // cycles, about 0.8 s: longer than a card may wait for the host (DSS_WAIT_CYCLES)
+#define TRK_SWAP_WAIT 3600000000ll    // 1.3 to 1.8 s: longer than a card may wait for the host (DSS_WAIT_CYCLES), also on a card with a higher clock; below the 2 s of Windows
 typedef struct TrkSwap {
     float *mine, *theirs;    // TRK_BLOCKS + 1 records each, NULL = one card has the whole sums
     uint32_t* err;           // device: gets `code` when the other card does not come; nobody waits after that

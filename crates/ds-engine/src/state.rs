@@ -226,6 +226,7 @@ impl Stage {
                 }
             }
         }
+        self.card(0)?;
         let s = &mut self.seats[seat];
         s.tokens.truncate(keep);
         s.tokens.extend_from_slice(tokens);

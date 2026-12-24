@@ -42,7 +42,7 @@ extern "C" {
 #define DSS_MIN_CAP 512                      // smallest position bucket (see dss_launch)
 #define DSS_MAX_BLOCKS 16384                // candidate blocks per window row that can go to the next stage
 #define DSS_AHEAD 2                          // the layer that a guess is for: so many after the one that makes it
-#define DSS_WAIT_CYCLES 1500000000ll         // about 0.6 s; Windows resets a GPU that is busy with one kernel for 2 s
+#define DSS_WAIT_CYCLES 3000000000ll         // 1.0 to 1.5 s, by the clock (a disk can take half a second for one expert); Windows resets a GPU that is busy with one kernel for 2 s
 
 // Expert `entry` = layer index in the stage * 384 + expert now sits at `base` in VRAM (NULL = not in VRAM).
 typedef struct DssUpd {

@@ -589,8 +589,9 @@ static std::vector<char> few_rows(int n, const Count& count, const Away& away, f
 
 // Changes the picks and weights in host memory as DsrmFew says. The same on two cards that share the layer: it hangs on the rows, on what is in VRAM and on what was
 // asked for ahead.
-static void do_without(Moe& m, int s, const std::vector<int>& count, const DsrmExpert* resident, const DsrmFew& f, DsrmStats* st) {
-    const auto at_hand = [&](int e) { return resident[e].gate || m.guessed[e]; };
+static void do_without(Moe& m, int s, const std::vector<int>& count, const DsrmExpert* host, const DsrmExpert* resident, const DsrmFew& f, DsrmStats* st) {
+    // (one that is only in the files was asked for in vain, and nobody has read it if no row picked it)
+    const auto at_hand = [&](int e) { return resident[e].gate || (m.guessed[e] && host[e].gate); };
     const std::vector<char> few = few_rows(m.c.n_experts, count, [&](int e) { return !at_hand(e); }, f.share);
     for (int r = 0; r < s; ++r) {
         uint16_t* const p = m.h_picks + (size_t) r * NK;
@@ -655,7 +656,7 @@ extern "C" int32_t dsrm_run(void* handle, const float* x, const uint16_t* picks,
     }
     std::copy(count.begin(), count.end(), rows);
     if (few) {
-        do_without(m, s, count, resident, *few, st);
+        do_without(m, s, count, host, resident, *few, st);
         std::fill(count.begin(), count.end(), 0);
         for (int k = 0; k < s * NK; ++k) if (m.h_picks[k] != NOBODY) ++count[m.h_picks[k]];
     }

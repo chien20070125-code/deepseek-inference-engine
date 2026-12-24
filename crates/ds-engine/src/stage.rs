@@ -107,6 +107,9 @@ pub struct StageOpts {
     pub expert_bytes: usize,
     /// Host RAM for expert copies.
     pub ram_bytes: usize,
+    /// As in [`crate::EngineOpts`].
+    pub leave_ram: u64,
+    pub leave_vram: usize,
     /// Threads of the CPU expert kernels, see [`cpu_lane`].
     pub threads: usize,
     /// Tests: a graph per layer, so that [`Stage::trace`] and [`Stage::inputs`] work.
@@ -334,6 +337,8 @@ pub struct Stage {
     pub(crate) engram: Option<Arc<RowReader>>,
     pub(crate) seats: Vec<Seat>,
     pub(crate) max_pos: usize,
+    /// VRAM that a read leaves free for others.
+    pub(crate) leave_vram: usize,
     /// Pictures of the conversation that is read now or next ([`crate::Engine::show`]).
     pub(crate) pictures: Vec<PictureRows>,
     /// The read that runs now.
@@ -408,7 +413,7 @@ impl Stage {
         progress(&format!("layers {layers:?}: dense weights read and on the card in {:.1} s", t0.elapsed().as_secs_f64()));
         let latest = |v: &[usize], l: usize| v.iter().copied().filter(|&s| s <= l).max();
         let spare = if o.per_layer { 0 } else { std::env::var("DSRS_AHEAD").ok().and_then(|v| v.parse().ok()).unwrap_or(SPARE) };
-        let mut experts = Experts::new(&host, layers.clone(), &o.devices, o.expert_bytes, o.ram_bytes, o.counts.as_ref().map(|c| &c[..]), spare, progress)?;
+        let mut experts = Experts::new(&host, layers.clone(), &o.devices, o.expert_bytes, o.ram_bytes, o.leave_ram, o.counts.as_ref().map(|c| &c[..]), spare, progress)?;
         let per_group = if o.per_layer { 1 } else { layers.len() };
         let marks: Vec<Mark> = layers.clone().map(|l| Mark { tap: TAPPED.iter().position(|&t| t == l), last: l + 1 == c.n_layers, first: l == 0 }).collect();
         let ends = (0..if pair { layers.len() / per_group } else { 0 }).map(|_| PairEnd::both(per_group)).collect::<Result<Vec<_>, _>>()?;
@@ -466,7 +471,7 @@ impl Stage {
         };
         let seats = (0..o.seats).map(|_| Seat::default()).collect();
         let late = std::env::var_os("DSRS_LATE").is_some() && experts.has_feeds();
-        let mut s = Stage { host, layers, cards, per_group, experts, lane, helper: None, engram, seats, max_pos: o.max_pos, pictures: Vec::new(), job: None, sums: None, read_times: ReadTimes::default(), sub: Sub::default(), times: StageTimes::default(), dense_bytes, trace: None, maker: None, inputs: None, follows, due: None, late, failed: None };
+        let mut s = Stage { host, layers, cards, per_group, experts, lane, helper: None, engram, seats, max_pos: o.max_pos, leave_vram: o.leave_vram, pictures: Vec::new(), job: None, sums: None, read_times: ReadTimes::default(), sub: Sub::default(), times: StageTimes::default(), dense_bytes, trace: None, maker: None, inputs: None, follows, due: None, late, failed: None };
         s.set_table()?;
         Ok(s)
     }

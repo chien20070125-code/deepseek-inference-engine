@@ -692,10 +692,11 @@ impl StageGpu {
         r
     }
 
-    /// The window ended without its table rows, which took longer than the GPU waits.
+    /// The window ended without its table rows, without the experts of a layer, or without the sums of the other card, which has waited for one of these: they took
+    /// longer than the GPU waits.
     fn late(&self) -> bool {
         // SAFETY: read after the graph's end.
-        unsafe { (*self.host).out.err >= ERR_ENG }
+        unsafe { (*self.host).out.err != 0 }
     }
 
     /// Make the input block ready for the same window of `t` rows once more, now with its table rows.
@@ -734,7 +735,7 @@ impl StageGpu {
         let asked = self.ask(None, rows.len(), eng);
         time.launch += (t1 - t0).as_secs_f64();
         time.engram += t1.elapsed().as_secs_f64();
-        let counted = time.light.len();
+        let (counted, before) = (time.light.len(), (time.misses, time.replaced, time.left_out));
         let out = self.serve(rows.len(), picks, serve, time);
         let t2 = Instant::now();
         let came = eng.wait();
@@ -742,6 +743,7 @@ impl StageGpu {
         asked.and(came)?;
         if self.late() {
             time.light.truncate(counted);
+            (time.misses, time.replaced, time.left_out) = before;
             self.again(rows.len());
             self.launch(rows)?;
             return self.serve(rows.len(), picks, serve, time);
@@ -782,7 +784,7 @@ impl StageGpu {
         let asked = self.ask(Some(other), rows.len(), eng);
         time.launch += (t1 - t0).as_secs_f64();
         time.engram += t1.elapsed().as_secs_f64();
-        let counted = time.light.len();
+        let (counted, before) = (time.light.len(), (time.misses, time.replaced, time.left_out));
         let out = self.serve(rows.len(), picks, serve, time);
         let t2 = Instant::now();
         let same = other.follow(self, rows.len());
@@ -795,10 +797,16 @@ impl StageGpu {
         let mut out = rows_came.and(out).and_then(|o| same.map(|_| o));
         if again {
             time.light.truncate(counted);
+            (time.misses, time.replaced, time.left_out) = before;
             self.pair.iter().for_each(|p| p.clear());
             self.again(rows.len());
             other.again(rows.len());
-            out = other.launch(rows).and_then(|_| self.launch(rows)).and_then(|_| self.serve(rows.len(), picks, serve, time)).and_then(|o| other.follow(self, rows.len()).map(|_| o));
+            // the second card is waited for in every case: the memory between the two may be cleared only when both graphs have ended
+            out = other.launch(rows).and_then(|_| {
+                let first = self.launch(rows).and_then(|_| self.serve(rows.len(), picks, serve, time));
+                let second = other.follow(self, rows.len());
+                first.and_then(|o| second.map(|_| o))
+            });
         }
         if let (Err(_), Some(p)) = (&out, &self.pair) {
             p.clear(); // both graphs have ended, and one may have left sums nobody took
@@ -916,7 +924,9 @@ impl StageGpu {
                     x: std::slice::from_raw_parts((&raw const (*self.host).x).cast(), t * D),
                 };
                 let y = std::slice::from_raw_parts_mut((&raw mut (*self.host).y).cast::<f32>(), t * D);
-                if failed.is_none() {
+                // the graph waits for this reply: if it has ended, it has given up on an earlier one
+                let over = (&raw const (*self.host).out.seq).read_volatile() == self.seq;
+                if failed.is_none() && !over {
                     failed = serve.compute(m, y).err();
                 }
                 // after a failure the graph still has to finish: its results are dropped

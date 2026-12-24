@@ -29,6 +29,18 @@ pub struct MemoryRange {
     pub len: usize,
 }
 
+/// MEMORYSTATUSEX; `len`: its size.
+#[repr(C)]
+#[derive(Default)]
+pub struct MemoryStatus {
+    pub len: u32,
+    pub load: u32,
+    pub total: u64,
+    pub available: u64,
+    pub page_file: [u64; 2],
+    pub address_space: [u64; 3],
+}
+
 #[link(name = "kernel32")]
 extern "system" {
     pub fn ReadFile(file: *mut c_void, buf: *mut u8, len: u32, read: *mut u32, ov: *mut Overlapped) -> i32;
@@ -39,6 +51,8 @@ extern "system" {
     pub fn UnmapViewOfFile(addr: *const c_void) -> i32;
     pub fn PrefetchVirtualMemory(process: *mut c_void, count: usize, ranges: *const MemoryRange, flags: u32) -> i32;
     pub fn GetCurrentProcess() -> *mut c_void;
+    pub fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
+    pub fn VirtualUnlock(addr: *const c_void, size: usize) -> i32;
     pub fn CancelIoEx(file: *mut c_void, ov: *mut Overlapped) -> i32;
     pub fn CloseHandle(h: *mut c_void) -> i32;
     pub fn VirtualAlloc(addr: *mut c_void, size: usize, kind: u32, protect: u32) -> *mut c_void;

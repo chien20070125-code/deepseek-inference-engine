@@ -19,7 +19,7 @@ use ds_cuda::{DevBuf, HostBuf};
 use ds_lane::{Arith, Expert, Lane, Pick, MAX_ROWS};
 use ds_quant::QuantFormat;
 use ds_ref::Model;
-use ds_store::{layer_experts, BlobLayout, CacheConfig, ExpertArena, ExpertCache, HostMem, LoadOpts, PageMem, NO_SLOT};
+use ds_store::{layer_experts, BlobLayout, CacheConfig, ExpertArena, ExpertCache, ExpertFiles, Held, HostMem, LoadOpts, PageMem, NO_SLOT};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ops::Range;
@@ -31,6 +31,8 @@ use std::time::{Duration, Instant};
 /// Experts on their way at the same time: into VRAM, and back to host memory.
 const IN_FLIGHT: usize = 16;
 const SAVES: usize = 8;
+/// Back to host memory where some experts are only in the files: those that a conversation uses come from there one after the other.
+const SAVES_SHORT: usize = 16;
 /// What a use of an expert counts for its place in VRAM if the shortcuts ([`ds_cuda::stage::Sub`]) would have done without it: a miss costs no
 /// time then, but some quality.
 const LIGHT: f32 = 0.3;
@@ -40,6 +42,12 @@ const MOVERS: usize = 2;
 const PIECE: usize = 1 << 30;
 /// Threads that put the host copies into the order of two cards.
 const CUTTERS: usize = 8;
+/// Threads that read experts from the files while the engine runs: more than a disk answers at once does not help.
+const READERS: usize = 16;
+/// Experts from the files that stay in ordinary memory, for the next windows and for the threads that copy them: as many as there is room for beside `ROOM` bytes that
+/// stay free, within these bounds. (A read of a prompt takes as many as a layer lacks.)
+const PLACES: std::ops::RangeInclusive<usize> = 64..=1024;
+const ROOM: u64 = 6 << 30;
 
 /// Counters since the last take.
 #[derive(Default, Clone, Copy, Debug)]
@@ -135,8 +143,12 @@ impl LayerFmt {
         }
         scratch.clear();
         scratch.extend_from_slice(b);
-        let m = self.at.parts().map(|(o, n)| &scratch[o..o + n]);
-        self.parts.iter().try_for_each(|p| p.share.expert(self.down.ggml_type(), m, &mut b[p.from..p.from + p.at.bytes]))
+        self.cut_into(scratch, b)
+    }
+
+    fn cut_into(&self, from: &[u8], to: &mut [u8]) -> Result<(), String> {
+        let m = self.at.parts().map(|(o, n)| &from[o..o + n]);
+        self.parts.iter().try_for_each(|p| p.share.expert(self.down.ggml_type(), m, &mut to[p.from..p.from + p.at.bytes]))
     }
 
     /// The matrices with the lengths `len` that lie at `at` in `b`.
@@ -221,14 +233,12 @@ struct Job {
     save: bool,
 }
 
-/// Reads the three matrices of an expert from the files, laid out as in a blob.
-fn read_file(host: &Model, layer: usize, e: usize, at: &BlobLayout, out: &mut Vec<u8>) -> Result<(), String> {
-    out.resize(at.bytes(), 0);
-    let (ts, _) = layer_experts(&host.set, layer as u32).map_err(|e| e.to_string())?;
-    for (t, (o, n)) in ts.into_iter().zip(at.parts()) {
-        host.set.read_expert_into(t, e as u64, &mut out[o..o + n]).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+const HOME: &str = "an expert without a copy in host memory, and no files are open";
+
+/// These experts of a layer, from the files.
+fn from_files(files: &Option<Arc<ExpertFiles>>, layer: usize, experts: &[usize]) -> Result<Vec<Held>, String> {
+    let want: Vec<_> = experts.iter().map(|&e| (layer, e)).collect();
+    files.as_ref().ok_or(HOME)?.get(&want).map_err(|e| e.to_string())
 }
 
 /// An expert to be sent through the feeds: layer in the stage, expert, number, and for each card its bytes in host memory and their place.
@@ -373,6 +383,9 @@ struct Wish {
 /// Experts with less than this chance to be picked are not sent for. A copy is not free: the graph gets slower while it comes, by about 12 us, and
 /// it takes from the CPU kernels as much of the host memory's bandwidth as computing the expert there would.
 const LEAST: f64 = 0.65;
+/// The same for an expert that is read ahead from the files. What is read in vain keeps the disk from what is needed: with 0.45 replies were a third slower than with 0.65
+/// to 0.8, without reading ahead a tenth.
+const SEEK: f64 = 0.8;
 
 /// How often a guess is right whose key is so much larger than the 6th one of its row, measured on 4,000 tokens of text.
 fn chance(margin: f32) -> f64 {
@@ -383,7 +396,6 @@ fn chance(margin: f32) -> f64 {
 }
 
 pub struct Experts {
-    host: Arc<Model>,
     layers: Range<usize>,
     fmt: Arc<Vec<LayerFmt>>,
     arena: Arc<ExpertArena>,
@@ -408,13 +420,19 @@ pub struct Experts {
     flying: VecDeque<Flight>,
     bus: Bus,
     wishes: Vec<Wish>,
-    /// What this window has sent for.
+    /// What this window has sent for, and what it has begun to read from the files.
     fetched: Vec<u32>,
+    sought: Vec<u32>,
     /// What the slots start with; taken by `fill_all`.
     first_fill: Vec<ds_store::Copy>,
-    /// Expert bytes read from the files for the CPU, or for a read; layer and number of those that [`Experts::places`] has put there.
-    scratch: Vec<Vec<u8>>,
+    /// None: every expert has a copy in host memory.
+    files: Option<Arc<ExpertFiles>>,
+    /// See [`Experts::any_in_files`].
+    short: bool,
+    /// What [`Experts::places`] has brought from the files, layer and number: as it is there for one card, in the order of two for two.
     read: Vec<(usize, usize)>,
+    held: Vec<Held>,
+    halves: Vec<Vec<u8>>,
     slots: usize,
     /// Host memory is page-locked.
     locked: bool,
@@ -442,10 +460,10 @@ impl Experts {
     /// For the cards `devices`, one or two. `vram_bytes` for the slots of each, `ram_bytes` for host copies (both at most what the
     /// layers have). `counts[layer][expert]`: how often each expert of the model was used before; the most used ones start in VRAM.
     /// When RAM cannot hold every expert, most of those stay there without a host copy, and the least used experts of all are read
-    /// from the files when they are needed. `spare`: slots to keep free for [`Experts::set_feeds`]. The first card's device is the current
+    /// from the files when they are needed. `leave_ram`: see [`crate::EngineOpts`]. `spare`: slots to keep free for [`Experts::set_feeds`]. The first card's device is the current
     /// one afterwards.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(host: &Arc<Model>, layers: Range<usize>, devices: &[i32], vram_bytes: usize, ram_bytes: usize, counts: Option<&[Vec<u64>]>, spare: usize, progress: &mut dyn FnMut(&str)) -> Result<Experts, String> {
+    pub fn new(host: &Arc<Model>, layers: Range<usize>, devices: &[i32], vram_bytes: usize, ram_bytes: usize, leave_ram: u64, counts: Option<&[Vec<u64>]>, spare: usize, progress: &mut dyn FnMut(&str)) -> Result<Experts, String> {
         let n = layers.len();
         let s = |e: ds_store::Error| e.to_string();
         if host.cfg.n_experts != NEXPERTS || host.cfg.top_k != KE {
@@ -566,6 +584,19 @@ impl Experts {
         ));
         let home: Vec<Option<u32>> = (0..n * NEXPERTS).map(|i| arena.id((layers.start + i % n) as u32, (i / n) as u32)).collect();
         (0..home.len()).filter(|&i| home[i].is_none()).for_each(|i| cache.not_in_host(i as u32));
+        let files = if list.len() < n * NEXPERTS {
+            let largest = fmt.iter().map(|f| f.at.bytes()).max().unwrap_or(1);
+            // two cards want the experts of a layer in halves as well while a prompt is read (`halves`)
+            let room = ROOM + leave_ram + if devices.len() > 1 { 200 * largest as u64 } else { 0 };
+            // (if all are in host memory or VRAM, only the movers want some, at the start)
+            let places = if nowhere > 0 { (ds_store::available_ram().saturating_sub(room) as usize / largest).clamp(*PLACES.start(), *PLACES.end()) } else { 8 };
+            if nowhere > 0 {
+                progress(&format!("layers {}..{}: up to {places} experts from the files stay in other RAM", layers.start, layers.end));
+            }
+            Some(Arc::new(ExpertFiles::new(&host.set, layers.clone(), READERS, places).map_err(s)?))
+        } else {
+            None
+        };
         let (arena, fmt, vram) = (Arc::new(arena), Arc::new(fmt), Arc::new(vram));
         let (dtx, done) = channel();
         let (mut jobs, mut threads) = (Vec::with_capacity(devices.len()), Vec::new());
@@ -576,16 +607,22 @@ impl Experts {
                 let rx = Arc::new(Mutex::new(rx));
                 for _ in 0..MOVERS {
                     let mut m = Mover::new(sizes.iter().map(|s| s[k]).max().unwrap_or(0))?;
-                    let (host, arena, fmt, vram, first) = (host.clone(), arena.clone(), fmt.clone(), vram.clone(), layers.start);
+                    let (files, arena, fmt, vram, first) = (files.clone(), arena.clone(), fmt.clone(), vram.clone(), layers.start);
                     let (rx, done) = (rx.clone(), dtx.clone());
                     let work = move || {
-                        let (mut file, mut scratch) = (Vec::new(), Vec::new());
+                        let mut halves = Vec::new();
                         let mut copy = |j: &Job| {
                             let (l, e) = (j.id as usize % n, j.id as usize / n);
                             let (part, mem) = (&fmt[l].parts[k], &vram[k].mem);
-                            if j.slot.is_none() || j.blob.is_none() {
-                                read_file(&host, first + l, e, &fmt[l].at, &mut file)?;
-                                fmt[l].cut(&mut file, &mut scratch)?;
+                            let held = match j.slot.is_none() || j.blob.is_none() {
+                                true => files.as_ref().ok_or(HOME)?.get(&[(first + l, e)]).map_err(|e| e.to_string())?.pop(),
+                                false => None,
+                            };
+                            let mut file: &[u8] = held.as_deref().unwrap_or(&[]);
+                            if held.is_some() && fmt[l].parts.len() > 1 {
+                                halves.resize(fmt[l].at.bytes(), 0);
+                                fmt[l].cut_into(file, &mut halves)?;
+                                file = &halves;
                             }
                             if let (true, Some(i)) = (j.save, j.blob) {
                                 // SAFETY: the part lies inside the blob. The expert whose copy this was has lost its home, and the new one gets it
@@ -593,12 +630,12 @@ impl Experts {
                                 let to = unsafe { std::slice::from_raw_parts_mut(arena.blob_ptr(i).add(part.from), part.at.bytes) };
                                 match j.slot {
                                     Some(s) => m.fetch(mem, vram[k].offset(s), to, locked)?,
-                                    None => to.copy_from_slice(part.of(&file)),
+                                    None => to.copy_from_slice(part.of(file)),
                                 }
                             } else if let Some(s) = j.slot {
                                 match j.blob {
                                     Some(i) => m.send(part.of(arena.blob(i)), locked, mem, vram[k].offset(s))?,
-                                    None => m.send(part.of(&file), false, mem, vram[k].offset(s))?,
+                                    None => m.send(part.of(file), false, mem, vram[k].offset(s))?,
                                 }
                             }
                             Ok(())
@@ -626,7 +663,6 @@ impl Experts {
         }
         let bus = Bus { start: Instant::now(), byte: 0.0, free: 0.0, layer: std::array::from_fn(|t| 1e-4 * (1.0 + 0.5 * t as f64)), expert: 1.2e-4, last: None };
         Ok(Experts {
-            host: host.clone(),
             layers,
             fmt,
             arena,
@@ -645,9 +681,13 @@ impl Experts {
             bus,
             wishes: Vec::new(),
             fetched: Vec::new(),
+            sought: Vec::new(),
             first_fill,
-            scratch: Vec::new(),
+            files,
+            short: nowhere > 0,
             read: Vec::new(),
+            held: Vec::new(),
+            halves: Vec::new(),
             slots,
             stats: CacheStats::default(),
             locked,
@@ -760,6 +800,9 @@ impl Experts {
             self.bus.free += off;
         }
         self.wishes.retain(|w| p.layer > 0 && w.layer > p.layer);
+        if p.layer == 0 {
+            self.sought.clear();
+        }
         if let Some((ids, keys)) = p.guess {
             let layer = p.layer + AHEAD;
             for (ids, keys) in ids.chunks(KE).zip(keys.chunks(KE)) {
@@ -767,8 +810,21 @@ impl Experts {
                     let (id, c) = (id(self.layers.len(), layer, e as usize), chance(k - keys[KE - 1]));
                     match self.wishes.iter_mut().find(|w| w.id == id) {
                         Some(w) => w.chance = 1.0 - (1.0 - w.chance) * (1.0 - c),
-                        None if c >= LEAST && self.cache.lacks(id) => self.wishes.push(Wish { id, layer, chance: c }),
-                        None => {}
+                        None if self.cache.lacks(id) => {
+                            if c >= LEAST {
+                                self.wishes.push(Wish { id, layer, chance: c });
+                            }
+                        }
+                        None if c < SEEK => {}
+                        // the disk begins now: the window will be at that layer in a millisecond or two, about what an expert takes
+                        None => {
+                            if let Some(f) = self.files.as_ref().filter(|_| self.home[id as usize].is_none() && self.cache.table()[id as usize] == NO_SLOT) {
+                                if !self.sought.contains(&id) {
+                                    self.sought.push(id);
+                                    f.fetch(self.layers.start + layer, e as usize);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -921,8 +977,7 @@ impl Experts {
         let layer = self.layers.start + l;
         let f = &self.fmt[l];
         let mut out = vec![(vec![ExpertPtrs::NONE; NEXPERTS], vec![ExpertPtrs::NONE; NEXPERTS]); f.parts.len()];
-        let mut cut = Vec::new();
-        let mut files = 0;
+        let mut files = Vec::new();
         for e in 0..NEXPERTS {
             for (k, p) in f.parts.iter().enumerate() {
                 let at = self.address(k, l, e);
@@ -933,24 +988,45 @@ impl Experts {
             let b = match self.home[id(self.layers.len(), l, e) as usize] {
                 Some(i) => self.arena.blob(i).as_ptr(),
                 None if self.address(0, l, e).is_null() && used(e) => {
-                    if files == 0 {
-                        self.read.clear();
-                    }
-                    if self.scratch.len() == files {
-                        self.scratch.push(Vec::new());
-                    }
-                    self.read.push((l, e));
-                    let b = &mut self.scratch[files];
-                    read_file(&self.host, layer, e, &f.at, b)?;
-                    f.cut(b, &mut cut)?;
-                    files += 1;
-                    b.as_ptr()
+                    files.push(e);
+                    continue;
                 }
                 None => continue,
             };
             f.parts.iter().zip(&mut out).for_each(|(p, o)| o.0[e] = p.ptrs(b.wrapping_add(p.from)));
         }
-        self.stats.file_experts += files as u64;
+        if files.is_empty() {
+            return Ok(out);
+        }
+        let t0 = Instant::now();
+        self.held.clear(); // those of the layer before
+        let held = from_files(&self.files, layer, &files)?;
+        if f.parts.len() > 1 {
+            // the cards want halves
+            self.halves.resize_with(self.halves.len().max(files.len()), Vec::new);
+            let part = files.len().div_ceil(CUTTERS);
+            std::thread::scope(|s| {
+                let cut = |(from, to): (&[Held], &mut [Vec<u8>])| {
+                    from.iter().zip(to).try_for_each(|(h, b)| {
+                        b.resize(f.at.bytes(), 0);
+                        f.cut_into(h, b)
+                    })
+                };
+                let cutters: Vec<_> = held.chunks(part).zip(self.halves.chunks_mut(part)).map(|x| s.spawn(move || cut(x))).collect();
+                cutters.into_iter().try_for_each(|t| t.join().unwrap_or_else(|_| Err("a thread that cuts experts has ended".into())))
+            })?;
+        } else {
+            self.held = held;
+        }
+        for (i, &e) in files.iter().enumerate() {
+            let b = self.held.get(i).map_or_else(|| self.halves[i].as_ptr(), |h| h.as_ptr());
+            f.parts.iter().zip(&mut out).for_each(|(p, o)| o.0[e] = p.ptrs(b.wrapping_add(p.from)));
+        }
+        let dt = t0.elapsed().as_secs_f64();
+        self.stats.read_s += dt;
+        crate::log(|| format!("    layer {layer}: {} experts from the files in {:.3} ms for a read", files.len(), dt * 1e3));
+        self.stats.file_experts += files.len() as u64;
+        self.read = files.into_iter().map(|e| (l, e)).collect();
         Ok(out)
     }
 
@@ -973,7 +1049,7 @@ impl Experts {
             Some(i) => Ok(f.pick(self.arena.blob(i), false, w)),
             None => {
                 let i = self.read.iter().position(|&x| x == (l, e)).ok_or_else(|| format!("expert {e} of layer {} is not in host memory", self.layers.start + l))?;
-                Ok(f.pick(&self.scratch[i], false, w)) // it is laid out as in RAM
+                Ok(f.pick(self.held.get(i).map_or_else(|| &self.halves[i][..], |h| &h[..]), false, w)) // it is laid out as in RAM
             }
         }
     }
@@ -986,6 +1062,12 @@ impl Experts {
     /// Does every expert keep its place in host memory, because there is one for each?
     pub fn all_home(&self) -> bool {
         self.home.iter().all(|h| h.is_some())
+    }
+
+    /// Are there experts that are neither in host memory nor in VRAM? (So many as at the start: one that gets a place in host memory takes it from another one that is in
+    /// VRAM as well, or that is then in the files only.)
+    pub fn any_in_files(&self) -> bool {
+        self.short
     }
 
     /// Before a window: experts that have arrived in VRAM since the last one, and those that leave because of what [`Experts::beside`] has started. `last`: the picks of
@@ -1064,7 +1146,8 @@ impl Experts {
 
     /// Start copies back to host memory. To choose them takes as long as all the rest, so it comes when the copies into VRAM are on their way.
     fn write_back(&mut self) -> Result<(), String> {
-        for s in self.cache.plan_saves(SAVES.saturating_sub(self.under_way(true))) {
+        let most = if self.short { SAVES_SHORT } else { SAVES };
+        for s in self.cache.plan_saves(most.saturating_sub(self.under_way(true))) {
             self.save(s)?;
         }
         Ok(())
@@ -1092,23 +1175,20 @@ impl Experts {
         let layer = self.layers.start + l;
         let f = &self.fmt[l];
         // experts that are not in RAM
-        let t0 = Instant::now();
         self.read.clear();
-        let mut files = 0;
-        for &(e, _) in &want {
-            if self.home[id(self.layers.len(), l, e) as usize].is_none() {
-                if self.scratch.len() == files {
-                    self.scratch.push(Vec::new());
-                }
-                read_file(&self.host, layer, e, &f.at, &mut self.scratch[files])?;
-                files += 1;
-            }
-        }
-        if files > 0 {
-            self.stats.read_s += t0.elapsed().as_secs_f64();
+        self.held.clear();
+        let files: Vec<usize> = want.iter().map(|x| x.0).filter(|&e| self.home[id(self.layers.len(), l, e) as usize].is_none()).collect();
+        let mut held = Vec::new();
+        if !files.is_empty() {
+            let t0 = Instant::now();
+            held = from_files(&self.files, layer, &files)?;
+            let (dt, sought) = (t0.elapsed().as_secs_f64(), &self.sought);
+            self.stats.read_s += dt;
+            let n = self.layers.len();
+            crate::log(|| format!("    layer {layer}: {} of {} experts from the files in {:.3} ms, {} of them read ahead", files.len(), want.len(), dt * 1e3, files.iter().filter(|&&e| sought.contains(&id(n, l, e))).count()));
         }
         let t1 = Instant::now();
-        let mut next = self.scratch.iter();
+        let mut next = held.iter();
         let picks: Vec<Pick> = want
             .iter()
             .map(|(e, w)| {
@@ -1121,7 +1201,7 @@ impl Experts {
         lane.run(m.x, &picks, Arith::Exact, y).map_err(|e| e.to_string())?;
         self.stats.cpu_s += t1.elapsed().as_secs_f64();
         self.stats.cpu_experts += want.len() as u64;
-        self.stats.file_experts += files as u64;
+        self.stats.file_experts += files.len() as u64;
         Ok(())
     }
 

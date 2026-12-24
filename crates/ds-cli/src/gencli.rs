@@ -250,12 +250,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
     if let Some(p) = counts {
         a.opts.counts = Some(read_counts(&p, &a.gguf)?);
     }
-    let present = config(&a);
-    a.rules = rules.into_iter().map(|r| rule(&r, present).map(|c| (r, c))).collect::<Option<_>>().ok_or("--rule: name=value,..")?;
     if !remote.is_empty() {
         let key_file = key_file.ok_or("--remote needs --key-file")?;
         a.opts.remote = Some(RemoteOpts { addrs: remote, key_file, first_layer: first, timeout: std::time::Duration::from_secs(timeout), wait: std::time::Duration::from_secs(wait), fmt });
     }
+    let present = config(&a);
+    a.rules = rules.into_iter().map(|r| rule(&r, present).map(|c| (r, c))).collect::<Option<_>>().ok_or("--rule: name=value,..")?;
     a.score |= !a.score_ids.is_empty();
     if a.prompts.is_empty() && a.compare.is_none() && a.score_ids.is_empty() {
         return Err("--prompt is required".into());
@@ -321,6 +321,9 @@ fn rule(s: &str, mut c: Config) -> Option<Config> {
 
 fn config(a: &Args) -> Config {
     let c = Config { draft_temp: a.draft_temp, ..Config::default() };
+    // without a worker there are no guesses of the next window, and they alone lift the share of right first drafts, which begins below `skip_below`: a single reply
+    // would never be drafted
+    let c = if a.opts.remote.is_none() { Config { skip_below: 0.0, guess_rows: 0, ..c } } else { c };
     if a.opts.draft { c } else { Config { max_drafts: 0, guess_rows: 0, ..c } }
 }
 
@@ -1036,7 +1039,8 @@ mod tests {
 
     #[test]
     fn draft_temperature() {
-        let base = ["--draft", "--rule", "", "--rule", "temp=0,skip=0.5", "--rule", "temp=1.25", "--draft-temp", "0.8", "--temp", "1", "--top-k", "64", "--seed", "5"];
+        let two = ["--remote", "127.0.0.1:1", "--key-file", "k"]; // two PCs (nobody connects yet)
+        let base = [&["--draft", "--rule", "", "--rule", "temp=0,skip=0.5", "--rule", "temp=1.25", "--draft-temp", "0.8", "--temp", "1", "--top-k", "64", "--seed", "5"], &two[..]].concat();
         let a = parse(&args(&[&["--prompt", "x"], &base[..]].concat())).unwrap();
         let s = sampling(&a);
         assert_eq!((s.temperature, s.top_k, s.seed), (1.0, 64, 5));
@@ -1046,7 +1050,9 @@ mod tests {
         // the server gets it with the other rules
         let c = engine_args(&args(&base)).unwrap().2;
         assert_eq!(c, Config { draft_temp: 0.8, ..Config::default() });
-        assert_eq!(engine_args(&args(&["--draft"])).unwrap().2, Config::default());
+        assert_eq!(engine_args(&args(&[&["--draft"], &two[..]].concat())).unwrap().2, Config::default());
+        // one PC has no guesses, which would begin the drafts
+        assert_eq!(engine_args(&args(&["--draft"])).unwrap().2, Config { skip_below: 0.0, guess_rows: 0, ..Config::default() });
         for bad in ["-1", "nan", "inf", "x"] {
             assert!(parse(&args(&["--prompt", "x", "--draft-temp", bad])).is_err() && rule(&format!("temp={bad}"), Config::default()).is_none(), "{bad}");
         }

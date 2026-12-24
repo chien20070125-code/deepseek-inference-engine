@@ -15,6 +15,14 @@ pub unsafe trait HostMem: Send + Sync {
     }
 }
 
+/// Bytes of RAM that programs can still have without taking it from others, and that the system can still promise (RAM and page file; the memory of graphics cards counts
+/// there too); 0 if it does not say.
+pub fn available_ram() -> u64 {
+    let mut s = win::MemoryStatus { len: std::mem::size_of::<win::MemoryStatus>() as u32, ..Default::default() };
+    // SAFETY: a structure of the size it says.
+    if unsafe { win::GlobalMemoryStatusEx(&mut s) } == 0 { 0 } else { s.available.min(s.page_file[1]) }
+}
+
 /// Ordinary (pageable), page-aligned, zeroed memory.
 pub struct PageMem {
     ptr: *mut u8,
