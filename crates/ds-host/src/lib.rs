@@ -44,11 +44,14 @@ pub struct Config {
     pub turn: Duration,
     /// So long a job that has ended waits for its handle to be dropped.
     pub linger: Duration,
+    /// So long at most a job of a few tokens waits until the others have their replies, if it came together with one of them or has given way to it. (Beside a reply its read
+    /// would take longer, and slow the reply down.)
+    pub hold: Duration,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { model: "model".into(), queue: 16, share: 1.0, short: 4096, short_share: 0.2, turn: Duration::from_secs(15), linger: Duration::from_secs(1) }
+        Config { model: "model".into(), queue: 16, share: 1.0, short: 4096, short_share: 0.2, turn: Duration::from_secs(15), linger: Duration::from_secs(1), hold: Duration::from_secs(20) }
     }
 }
 
@@ -99,6 +102,12 @@ pub trait Model {
     /// what is read?
     fn read_anew(&self) -> bool {
         false
+    }
+
+    /// The first block of the read that is under way, if it began at position 0 and is not through: its rows, and about which share of its time is over. That is what
+    /// would be lost by giving the read up now ([`Model::read_stop`]).
+    fn read_begun(&self) -> Option<(usize, f64)> {
+        None
     }
 
     /// Give up the read that is under way. Its seat is free then.

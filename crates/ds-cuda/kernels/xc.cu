@@ -1,4 +1,4 @@
-// Work stream XC: expert kernels on a re-laid-out (lossless) copy of the weights.
+// XC: expert kernels on a re-laid-out (lossless) copy of the weights.
 // This file: diagnostics on the GGUF layout (what limits the IQ1_M lane8 kernel).
 #include "dsc.h"
 #include <cuda_runtime.h>

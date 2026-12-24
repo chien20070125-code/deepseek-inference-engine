@@ -1,4 +1,4 @@
-//! `dsrs bench-xc`: expert kernels on a re-laid-out (lossless) copy of the weights (work stream XC).
+//! `dsrs bench-xc`: expert kernels on a re-laid-out (lossless) copy of the weights.
 
 use crate::k1cli::{die, med3, ok, opt, opt_list, opt_num};
 use ds_cuda::{synth, DevBuf, WFmt};

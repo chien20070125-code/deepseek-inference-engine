@@ -1,4 +1,4 @@
-//! Work stream XC: expert kernels on a re-laid-out (lossless) copy of the weights.
+//! XC: expert kernels on a re-laid-out (lossless) copy of the weights.
 
 use crate::{check, CudaError, DevBuf, GemvJob, WFmt};
 use std::ffi::c_void;

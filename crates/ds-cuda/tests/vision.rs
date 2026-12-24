@@ -5,7 +5,7 @@
 //! 1214 set), and in runs/ (env DSRS_RUNS) the three pictures (runs/vision) and the CPU's rows (runs/vision-gpu, made once by
 //! `cpu_reference_rows`, which does not touch the card and takes a long time: env DSRS_THREADS, DSRS_LARGEST=1 for the largest one too). Run:
 //!   cargo test -p ds-cuda --release --offline --test vision -- --ignored cpu_reference_rows --nocapture
-//!   gpulock.sh cargo test -p ds-cuda --release --offline --test vision -- --ignored real_ --nocapture
+//!   cargo test -p ds-cuda --release --offline --test vision -- --ignored real_ --nocapture
 
 use ds_cuda::vision::{VisionCfg, VisionGpu, VisionWeights};
 use ds_gguf::GgufSet;

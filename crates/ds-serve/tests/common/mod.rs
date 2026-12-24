@@ -192,7 +192,7 @@ fn message_stream(body: &str) -> Json {
     Json::arr([start, Json::Arr(blocks), last])
 }
 
-/// Posts the cases of a `make_e2e_golden.py ds --messages` file to `/v1/messages`, plain and streamed, and asks for their token count.
+/// Posts the cases of a file like `data/messages_ds.jsonl` to `/v1/messages`, plain and streamed, and asks for their token count.
 pub fn messages(path: &str, tok: Arc<Tokenizer>) -> usize {
     let file = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let script: Arc<Mutex<(Vec<u32>, Vec<u32>)>> = Arc::default();
@@ -254,7 +254,7 @@ pub fn messages(path: &str, tok: Arc<Tokenizer>) -> usize {
     n
 }
 
-/// Posts the cases of a make_e2e_golden.py file that are of `name`, plain and streamed, to a server of `family`
+/// Posts the cases of a file like `data/e2e_ds.jsonl` that are of `name`, plain and streamed, to a server of `family`
 /// whose engine writes the case's tokens, and compares prompt and replies with the Strata server's. Returns how
 /// many there were.
 pub fn replies(path: &str, name: &str, family: Family, tok: Arc<Tokenizer>) -> usize {

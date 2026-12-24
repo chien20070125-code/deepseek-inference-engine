@@ -48,12 +48,14 @@ pub struct FakeCfg {
     pub quick: usize,
     /// A read would now and then rather begin anew.
     pub anew: bool,
+    /// Every read is one block: it is never interrupted, and nothing of it is kept if it is given up.
+    pub one_block: bool,
     pub seed: u64,
 }
 
 impl Default for FakeCfg {
     fn default() -> Self {
-        FakeCfg { seats: 2, context: 4096, back: usize::MAX, fail: 0.0, slow: Duration::ZERO, steps: 0, quick: 0, anew: false, seed: 1 }
+        FakeCfg { seats: 2, context: 4096, back: usize::MAX, fail: 0.0, slow: Duration::ZERO, steps: 0, quick: 0, anew: false, one_block: false, seed: 1 }
     }
 }
 
@@ -87,12 +89,13 @@ pub struct Fake {
     pub windows: Vec<usize>,
     pub failures: usize,
     pub pauses: usize,
+    pub given_up: usize,
     pub dead: bool,
 }
 
 impl Fake {
     pub fn new(cfg: FakeCfg) -> Fake {
-        Fake { going: None, seats: vec![None; cfg.seats], rng: Rng::new(cfg.seed), replies: vec![], ahead: None, kept: vec![], reads: vec![], windows: vec![], failures: 0, pauses: 0, dead: false, cfg }
+        Fake { going: None, seats: vec![None; cfg.seats], rng: Rng::new(cfg.seed), replies: vec![], ahead: None, kept: vec![], reads: vec![], windows: vec![], failures: 0, pauses: 0, given_up: 0, dead: false, cfg }
     }
 
     fn fault(&mut self) -> Result<(), String> {
@@ -221,7 +224,7 @@ impl Model for Fake {
     fn read_pause(&mut self) -> Result<Option<usize>, String> {
         let at = self.read_reached();
         let g = self.going.as_ref().unwrap();
-        if self.rng.next_u64() % 2 == 0 || at == self.held(g.seat) {
+        if self.cfg.one_block || self.rng.next_u64() % 2 == 0 || at == self.held(g.seat) {
             return Ok(None);
         }
         let g = self.going.take().unwrap();
@@ -236,11 +239,16 @@ impl Model for Fake {
     fn read_anew(&self) -> bool {
         self.cfg.anew && self.going.as_ref().is_some_and(|g| g.left % 3 == 1)
     }
+    fn read_begun(&self) -> Option<(usize, f64)> {
+        let g = self.going.as_ref().expect("bug: no read is under way");
+        (self.cfg.one_block && self.held(g.seat) == 0).then(|| (g.units.len(), (self.cfg.steps - g.left) as f64 / self.cfg.steps as f64))
+    }
     fn read_stop(&mut self) -> Result<(), String> {
+        self.given_up += 1;
         // what was read is kept
         let read = self.read_reached();
         let g = self.going.take().unwrap();
-        self.kept.push(g.units[..read].to_vec());
+        self.kept.push(g.units[..if self.cfg.one_block { self.held(g.seat) } else { read }].to_vec());
         self.seats[g.seat] = None;
         Ok(())
     }

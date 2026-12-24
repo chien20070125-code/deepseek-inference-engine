@@ -1,4 +1,4 @@
-// Work stream XC (re-laid-out expert weights): C ABI used by crates/ds-cuda/src/xc.rs.
+// XC (re-laid-out expert weights): C ABI used by crates/ds-cuda/src/xc.rs.
 #pragma once
 #include "dsc.h"
 

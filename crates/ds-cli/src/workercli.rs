@@ -13,7 +13,7 @@ const USAGE: &str = "dsrs worker --listen 127.0.0.1:PORT[,ADDRESS:PORT] --layers
             [--gguf <model dir>] [--threads n] [--seats 1] [--ram-gb 40] [--devices 0,1 | 0+1] [--counts <file>] [--keep-dir <folder>]
             [--with-stdin yes]
 dsrs make-key <file>   (a new random key; the file must not exist; the key is never printed)
-  --split    first layer of each further stage in this process
+  --split    first layer of each further stage in this process; one behind layer 20 has conversations of up to 16384 tokens
   --devices  the CUDA device of each stage; a+b: two devices that each compute half of every layer of the stage (default: all stages on
              device 0). --expert-gb then counts per device
   --keep-dir  offer this folder to dsrs serve --keep-dir worker, for conversations; their TEXT then lies on this PC's disk. dsrs forget <folder>

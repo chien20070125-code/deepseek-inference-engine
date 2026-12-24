@@ -12,8 +12,8 @@ Blackwell cards, on Windows. The crates are named `ds-*` and the program is `dsr
 ## The idea
 
 The model is too large for one consumer card, so two PCs share it. The first PC computes layers 0-19, the output head and the drafter;
-the second computes layers 20-39 on one or two cards. Each routed expert lives in VRAM or in page-locked RAM (the rest is read from the
-files), and the ones in use move into VRAM. A small drafter guesses several tokens ahead and the full model checks them in one window.
+the second computes layers 20-39 on one or two cards. Routed experts are kept in VRAM or in page-locked RAM (any that fit in neither are
+read from the files), and the ones in use move into VRAM. A small drafter guesses several tokens ahead and the full model checks them in one window.
 Conversations are kept, so a follow-up request does not read the whole history again.
 
 ```mermaid
@@ -48,7 +48,8 @@ flowchart LR
 
 ## Build
 
-Or take the compiled program from [Releases](../../releases). Then CUDA 13.5 is needed on one PC only, for the two DLLs named above.
+The compiled program is in [Releases](../../releases); with it, CUDA 13.5 is needed on one PC only, for the two DLLs named above.
+To build it yourself:
 
 ```
 cargo build --release -p ds-cli
@@ -79,7 +80,7 @@ On the first PC:
 
 ```
 dsrs serve --listen 127.0.0.1:8095 --gguf models/DeepSeek-V4.1-Flash --remote 192.0.2.2:27850 --key-file link.key ^
-     --seats 2 --ctx 1048576 --expert-gb 16 --ram-gb 70 --draft
+     --seats 2 --ctx 1048576 --expert-gb 16 --ram-gb 70 --draft --pictures
 ```
 
 The server speaks two API formats: OpenAI at `http://127.0.0.1:8095/v1`, Claude at `http://127.0.0.1:8095`.
@@ -108,26 +109,30 @@ These **change the answers**. All are off unless you give them:
 | `--miss-skip s` | an expert outside VRAM with a small weight share is left out |
 | `--read-sub s` | the same for a prompt that is read in bulk |
 | `--read-bytes` | the experts of a prompt that is read in bulk take its rows in 8 bits, as the CPU kernels do, on the tensor cores: some 20 % faster, no difference in the likelihood of 25,000 tokens of text |
-| `--dense <file>` | the large dense matrices in 4 bits (make the file with `dsrs gpu-generate --make-dense`; give it to both PCs) |
+| `--dense <file>` | the large dense matrices in 4 bits (make the file with `dsrs gpu-generate --make-dense`, see its `--help`; both PCs need it and the option) |
 | `--remote-f16` | rows travel between the PCs as fp16 |
 
 ## Measured speed
 
 The author's own measurements on the hardware above, both PCs over Thunderbolt, nothing else running. Yours will differ.
 
-Writing, tokens a second. Averages of 16 to 24 replies of 300 tokens each, sampled at temperature 1, with
+Writing, tokens a second. Averages of 32 to 48 replies of 300 tokens each (8 to 12 behind a long conversation), sampled at temperature 1, with
 `--draft --draft-temp 0.8 --route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --read-bytes --dense` (some of these change answers, see above):
 
-| text | one conversation | two at once, each |
-|---|---|---|
-| Chinese | 174 tok/s | 135 tok/s |
-| English | 167 tok/s | 121 tok/s |
-| code | 221 tok/s | 156 tok/s |
+| | Chinese | English | code |
+|---|---|---|---|
+| a new conversation | 174 tok/s | 167 tok/s | 216 tok/s |
+| behind 30,000 tokens | 163 tok/s | 154 tok/s | 200 tok/s |
+| behind 240,000 tokens | 159 tok/s | 152 tok/s | 208 tok/s |
+| behind 460,000 tokens | 164 tok/s | 153 tok/s | 199 tok/s |
+| two new conversations at once, each | 133 tok/s | 122 tok/s | 156 tok/s |
+
+These are the speeds of version 0.0.2. Since that version a long conversation costs little speed; 0.0.1 is almost 20 % slower behind 300,000 tokens.
 
 With the commands of this page, which use no option that changes answers, it writes (4 to 8 replies each): Chinese 134 tok/s, English 121 tok/s,
 code 144 tok/s; for each of two at once 111, 89 and 107 tok/s.
 
-Reading a prompt (prefill), with the same options, ordinary text that was never read before. Averages of 3 to 5 runs:
+Reading a prompt (prefill), with the options of the writing table, ordinary text that was never read before. Averages of 3 to 5 runs:
 
 | new tokens | speed | time |
 |---|---|---|

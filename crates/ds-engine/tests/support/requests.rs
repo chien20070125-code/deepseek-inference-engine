@@ -114,6 +114,10 @@ pub fn beside(e: &mut Engine, long: &[u32], other: &[u32]) {
     let b = c.ask("a short prompt beside the long one", other[..61].to_vec(), &other[100..130], 0, (How::New, 0));
     steps(&mut c, 1);
     let b = c.ask("its next turn", [&b, &other[130..150]].concat(), &other[150..153], 0, (How::Seat, 91));
+    // one that would be read in bulk if it were alone
+    c.e.read_from = 48;
+    c.ask("a prompt of 200 tokens beside the long one", part(7400, 200).to_vec(), &[], 0, (How::New, 0));
+    c.e.read_from = BLOCK;
     // the long one is interrupted between two blocks, with its first one done
     let mut n = 0;
     let at = loop {
@@ -167,6 +171,21 @@ pub fn beside(e: &mut Engine, long: &[u32], other: &[u32]) {
     println!("given up at about {}", c.e.pos(o.seat));
     c.ask("a short prompt right after that", other[200..222].to_vec(), &[], 0, (How::New, 0));
     c.ask("the prompt that was given up, again", z, &[], LONG, (How::State, BLOCK));
+
+    // one that is given up in its first block: nothing is lost but that, and nothing is left of it
+    let z = part(900, LONG).to_vec();
+    let units = units_from_tokens(&z);
+    let o = c.s.open(c.e, &units, &z).unwrap();
+    assert!(c.s.begin(c.e, &o, &units, &z, LONG).unwrap().is_none());
+    assert_eq!(c.e.read_begun(), Some((BLOCK, 0.0)));
+    steps(&mut c, 3);
+    let (rows, done) = c.e.read_begun().unwrap();
+    assert!(rows == BLOCK && done > 0.0 && done < 0.2, "{done} is done after 3 layers");
+    let t0 = Instant::now();
+    c.s.stop(c.e).unwrap();
+    println!("given up in its first block, in {:.3} s", t0.elapsed().as_secs_f64());
+    c.ask("another prompt in bulk right after that", part(3000, BLOCK).to_vec(), &[], BLOCK, (How::New, 0));
+    c.ask("the prompt that was given up at its start, again", z, &[], LONG, (How::New, 0));
     println!("{:?}", c.s.store().stats);
     c.check();
 }

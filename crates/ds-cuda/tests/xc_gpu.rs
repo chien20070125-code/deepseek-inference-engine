@@ -1,4 +1,4 @@
-//! GPU tests of the XC integer-dot kernels (work stream XC). They run code on the GPU: start them through gpulock.sh.
+//! GPU tests of the XC integer-dot kernels. Run them with nothing else on the GPU.
 //!
 //! Reference: ds-quant decode of the ORIGINAL GGUF bytes, f64 dot, tolerance |gpu - ref| <= 2e-5 * sum |w x| (as tests/gemv.rs)
 //! for NS = 4 (the default). NS = 3 (fast mode) is checked against a looser bound and its worst error is printed.

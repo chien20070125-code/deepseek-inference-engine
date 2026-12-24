@@ -273,7 +273,7 @@ __global__ void k_copy_pre(const float* __restrict__ mix, float* __restrict__ pr
     if (i < S * HC) pre[i] = mix[(size_t) (i / HC) * MIX + i % HC];
 }
 
-// Engram apply for stream k (ARCH 4.3), h in place; not for the rows of a picture. grid S, block 1024.
+// Engram apply for stream k, h in place; not for the rows of a picture. grid S, block 1024.
 __global__ void k_engram(float* __restrict__ h, const float* __restrict__ key, const float* __restrict__ val, const float* __restrict__ gw, int k,
                          float* __restrict__ gates, float eps, const uint8_t* __restrict__ picture) {
     __shared__ double sm[32];

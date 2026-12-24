@@ -36,7 +36,7 @@ pub enum LoopMode {
     Wrap,
 }
 
-/// The settings behind the limits. The default is the DeepSeek service as it runs today.
+/// The settings behind the limits. The defaults are for DeepSeek.
 #[derive(Clone, Debug)]
 pub struct Rules {
     /// The request's own thinking budget (`reasoning_budget_tokens`, Anthropic `budget_tokens`); 0 = none.

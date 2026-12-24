@@ -39,7 +39,7 @@ impl Record {
         let (s, out) = (&self.stats, self.output_tokens);
         let rate = |n: u32, t: f64| if t > 0.0 { n as f64 / t } else { 0.0 };
         format!(
-            "{}: {} read ({} there) in {:.2} s, {out} written at {:.1} tok/s ({} of {} drafts right), first after {:.2} s, {:.1} s in all, {}",
+            "{}: {} read ({} there) in {:.2} s, {out} written at {:.1} tok/s ({} of {} drafts right), first after {:.2} s, {:.1} s in all, {}, {} windows, {:.1} + {:.1} experts a window on the CPUs{}",
             self.id,
             s.prompt,
             s.reused,
@@ -49,7 +49,11 @@ impl Record {
             s.drafted,
             self.first_token_s.unwrap_or(0.0),
             self.duration_s,
-            self.finish
+            self.finish,
+            s.windows,
+            s.on_cpu[0] as f64 / s.meanwhile.max(1) as f64,
+            s.on_cpu[1] as f64 / s.meanwhile.max(1) as f64,
+            if s.gave_way { ", gave way to another one" } else { "" }
         )
     }
 }

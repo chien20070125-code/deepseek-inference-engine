@@ -47,6 +47,13 @@ struct Looks {
 /// Most rows of a block of a read beside replies: its steps, during which they stand still, are shorter, and it takes less of the VRAM from
 /// their experts.
 const BESIDE: usize = 8192;
+
+/// Are `n` positions read in windows, 3 ms each, rather than that they wait for the block of `rows` rows that is under way? Always if they are few, and more of them (up to
+/// [`crate::core`]'s `QUICK`) beside a large block, which takes seconds.
+fn beside(n: usize, rows: usize) -> bool {
+    n <= 160 || rows >= 4096
+}
+
 /// So long the encoder works in one step.
 const LOOK: Duration = Duration::from_millis(10);
 
@@ -94,6 +101,13 @@ impl DeepSeek {
     fn seen<T>(&mut self, r: Result<T, String>) -> Result<T, String> {
         self.dead |= r.as_ref().is_err_and(|e| e.contains("CUDA error"));
         r
+    }
+
+    /// Windows since the last call, and the experts that the CPUs computed for them, here and on the worker. (Without a worker the windows are not counted.)
+    fn windows(&mut self) -> (usize, [usize; 2]) {
+        let here = self.e.take_times().cache.cpu_experts;
+        let there = self.e.take_remote_times();
+        (there.len(), [here as usize, there.iter().map(|t| t.work.cache.cpu_experts).sum::<u64>() as usize])
     }
 
     /// Most rows of a block of a read as things are.
@@ -231,6 +245,10 @@ impl Model for DeepSeek {
         matches!(self.reading, Some(Reading { looks: None, to, .. }) if self.e.read_block != self.block() && left(to) > BESIDE)
     }
 
+    fn read_begun(&self) -> Option<(usize, f64)> {
+        self.e.read_begun()
+    }
+
     fn read_stop(&mut self) -> Result<(), String> {
         let seat = self.reading.as_ref().ok_or("no read is under way")?.seat;
         self.open[seat] = None;
@@ -244,10 +262,15 @@ impl Model for DeepSeek {
     }
 
     fn quick(&self, seat: usize, talk: Talk) -> bool {
-        self.open[seat].is_some_and(|o| !self.e.in_bulk(seat, &talk.ids[o.pos..]))
+        let Some(o) = self.open[seat] else { return false };
+        let rest = &talk.ids[o.pos..];
+        !self.e.in_bulk(seat, rest) && beside(rest.len(), self.e.read_rows())
     }
 
     fn write(&mut self, seat: usize, tokens: Vec<u32>, room: usize, sampling: &SamplerConfig) -> Result<(), String> {
+        if self.w.replies().is_empty() {
+            self.windows(); // what was read before does not count
+        }
         self.w.add(&self.e, Reply::new(seat, tokens, room, sampling, self.config))
     }
 
@@ -258,7 +281,8 @@ impl Model for DeepSeek {
 
     fn stop(&mut self, seat: usize) -> Result<Counts, String> {
         let r = self.w.end(&mut self.e, seat).map(|r| r.counts);
-        self.seen(r)
+        let (windows, on_cpu) = self.windows();
+        self.seen(r).map(|c| Counts { meanwhile: windows.max(c.windows), on_cpu, ..c })
     }
 
     fn held(&self, seat: usize) -> usize {
@@ -287,5 +311,16 @@ impl Model for DeepSeek {
 
     fn dead(&self) -> bool {
         self.dead
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::beside;
+
+    #[test]
+    fn few_positions_never_wait_and_more_only_for_a_small_block() {
+        assert!(beside(1, 0) && beside(160, 1900) && beside(161, 4096) && beside(512, 32768));
+        assert!(!beside(161, 0) && !beside(161, 4095));
     }
 }

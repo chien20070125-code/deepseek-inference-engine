@@ -1,4 +1,4 @@
-//! XC layout (work stream XC): lossless and same-size against GGUF, CPU only.
+//! XC layout: lossless and same-size against GGUF, CPU only.
 //! 1. GGUF -> XC -> GGUF gives back the same bytes (random valid blocks, random bytes, real fixture slices, whole real experts).
 //! 2. A CPU decoder that reads ONLY the XC bytes, with the arithmetic the XC kernels use (w = S * c, S = the group scale,
 //!    c = the integer code), gives f32 values bit-equal to ds-quant on the original GGUF bytes (NaN: both NaN).

@@ -2,7 +2,7 @@
 //! determinism pins of the synthetic stage. The kernels are TIMING STAND-INS for the whole layer (no CPU reference of
 //! a whole layer exists yet); these tests pin the steps that are exact.
 //!
-//! GPU tests: run under the GPU lock (gpulock.sh cargo test -p ds-cuda --release --test chain).
+//! GPU tests: run them with nothing else on the GPU (cargo test -p ds-cuda --release --test chain).
 
 use ds_cuda::chain::{expert_formats, test_api, ChainMode, ChainStage};
 use ds_cuda::WFmt;

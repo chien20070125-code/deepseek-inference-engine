@@ -56,6 +56,13 @@ pub fn check_range(r: &Range<usize>, ratios: &[usize], kv_src: &[usize], ix_src:
     Ok(())
 }
 
+/// The longest conversation that a stage of layers `r` can have if it begins behind `cand_src`, the layer that makes the candidate blocks, and has an index
+/// source that must obey them (None: any): `free` positions, up to which every block is a candidate. The stage before hands over the blocks as flags, and the
+/// kernels of a window want a list.
+fn longest(r: &Range<usize>, ix_src: &[usize], cand_src: usize, free: usize) -> Option<usize> {
+    (r.start > cand_src && ix_src.iter().any(|&l| l > cand_src && r.contains(&l))).then_some(free)
+}
+
 /// Seconds spent per part of [`Stage::run`], added up over the calls.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct StageTimes {
@@ -382,6 +389,9 @@ impl Stage {
         }
         if o.seats == 0 || o.max_pos == 0 {
             return Err("a stage needs at least one conversation of one position".into());
+        }
+        if let Some(n) = longest(&layers, &c.ix_src, c.cand_src, c.ratios[c.cand_src] * c.cand_blocks * c.cand_block).filter(|&n| o.max_pos > n) {
+            return Err(format!("a stage that begins at layer {}, behind layer {}, can have conversations of up to {n} tokens, not {}", layers.start, c.cand_src, o.max_pos));
         }
         let pair = match o.devices.len() {
             1 => false,
@@ -813,7 +823,7 @@ fn engram_layers(host: &Model, r: Range<usize>) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::check_range;
+    use super::{check_range, longest};
 
     /// The V4.1 Flash layout (GGUF metadata: compress ratios, KV sources, index sources, candidate source).
     fn ok(r: std::ops::Range<usize>) -> Result<(), String> {
@@ -829,5 +839,13 @@ mod tests {
         // layers 24, 28, 32 and 36 are index sources but read the KV rows and candidate blocks of layer 20
         assert!(ok(24..40).unwrap_err().contains("KV source"));
         assert!(ok(0..41).is_err() && ok(5..5).is_err());
+    }
+
+    /// Layer 20 makes the candidate blocks, 24, 28, 32 and 36 obey them.
+    #[test]
+    fn a_stage_behind_the_candidate_blocks_has_short_conversations() {
+        let of = |r| longest(&r, &[2, 8, 14, 20, 24, 28, 32, 36], 20, 16_384);
+        assert_eq!([of(0..20), of(20..40), of(14..30), of(37..40)], [None; 4]);
+        assert_eq!([of(21..40), of(30..40), of(36..37)], [Some(16_384); 3]);
     }
 }

@@ -50,9 +50,15 @@ pub(crate) struct Live {
     /// What went wrong when a token of this reply was drawn: no reason to end the other replies.
     bad: Option<String>,
     stats: JobStats,
+    /// When it first had a seat, but for the time without one since then.
     admitted: Option<Instant>,
+    /// It has lost its seat before anything was written.
+    unseated: Option<Instant>,
+    came: Instant,
     /// When its prompt was last read, or began to wait for that.
     turn: Instant,
+    /// Up to where the client knows that its prompt is read.
+    told: usize,
     first_token: Option<Instant>,
     /// The last event is sent.
     closed: bool,
@@ -112,7 +118,7 @@ pub(crate) fn prepare(job: Job, context: usize, id: u64) -> Result<(Live, JobHan
     }
     let ((events, erx), (ctx, control)) = (channel(), channel());
     let stats = JobStats { prompt: n as u32, ..Default::default() };
-    let live = Live { stats, job, units, ids, pictures, behind: Vec::new(), sampler, events, control, phase: Phase::Reading(0), forced: Vec::new(), lines: VecDeque::new(), bad: None, admitted: None, turn: Instant::now(), first_token: None, closed: false };
+    let live = Live { stats, job, units, ids, pictures, behind: Vec::new(), sampler, events, control, phase: Phase::Reading(0), forced: Vec::new(), lines: VecDeque::new(), bad: None, admitted: None, unseated: None, came: Instant::now(), turn: Instant::now(), told: 0, first_token: None, closed: false };
     Ok((live, JobHandle { id, events: erx, control: ctx }))
 }
 
@@ -172,9 +178,10 @@ impl Live {
         }
     }
 
-    /// The prompt is read up to `done`.
+    /// The prompt is read up to `done`. (A read that has begun anew says nothing until it is further than before.)
     fn reads(&mut self, done: usize) {
-        if self.written() == 0 && self.first_token.is_none() {
+        if self.written() == 0 && self.first_token.is_none() && done >= self.told {
+            self.told = done;
             self.send(Event::Reading { done: done as u32, reused: self.stats.reused, total: self.prompt() as u32 });
         }
     }
@@ -196,16 +203,43 @@ impl Live {
         self.send(Event::Rewound { after: after as u32 });
     }
 
+    /// Nobody waits for it, for so long and as long as it has written nothing.
+    fn aside(&self, hold: Duration) -> bool {
+        self.job.max_tokens <= ASIDE && self.first_token.is_none() && self.came.elapsed() < hold
+    }
+
     fn count(&mut self, c: Counts) {
         self.stats.drafted += (c.drafts + c.guesses) as u32;
         self.stats.accepted += (c.accepted + c.hits) as u32;
+        self.stats.windows += c.windows as u32;
+        self.stats.meanwhile += c.meanwhile as u32;
+        (0..2).for_each(|i| self.stats.on_cpu[i] += c.on_cpu[i] as u32);
     }
 }
 
 /// So many positions are quickly read: they need not wait for a long read that is under way.
 const QUICK: usize = 512;
-/// They are read so many at a time.
+/// They are read so many at a time ..
 const QUICK_PART: usize = 64;
+/// .. but no fewer than so many at the end: the state that the next turn goes on from lies up to 16 positions before it, and is taken with the last part.
+const LAST_PART: usize = 16;
+/// A job that can write no more tokens than this is one that nobody waits for: a title for the conversation, say, that a client asks for with every message, a moment
+/// before it or after it ..
+const ASIDE: u32 = 128;
+/// .. which means within this time.
+const TOGETHER: Duration = Duration::from_secs(1);
+/// What it costs to give up a block and to begin it anew, as a share of its time: what the GPUs are at comes to its end first.
+const GIVE_UP: f64 = 0.15;
+
+/// A block of `rows` rows is under way, a share `done` of its time is over, and `n` positions wait for it. Is it better to give it up, and to begin it anew
+/// behind them? Then both together have to wait less, and no more is done twice than the short read itself takes. The time of a read grows about with
+/// the root of its length (measured from 50 to 20,000 tokens: 0.35 s for 124, 1.34 for 1,900, 4.0 for 22,000), since most of it is the way of the
+/// experts to the GPU, and the more rows there are the more of them share one.
+fn comes_first(n: usize, rows: usize, done: f64) -> bool {
+    let short = (n as f64 / rows as f64).sqrt();
+    done <= short && short + 2.0 * done < 1.0 - GIVE_UP
+}
+
 /// How long a read may stand still for the worker while nothing else is to be done.
 const WAIT: Duration = Duration::from_millis(2);
 
@@ -238,6 +272,10 @@ impl<M: Model> Core<M> {
 
     pub fn model(&self) -> &M {
         &self.model
+    }
+    /// For tests: to change what the model does.
+    pub fn model_mut(&mut self) -> &mut M {
+        &mut self.model
     }
     pub fn running(&self) -> usize {
         self.load.running.load(SeqCst)
@@ -313,6 +351,10 @@ impl<M: Model> Core<M> {
         let readers: Vec<usize> = (0..self.run.len()).filter(reading).collect();
         // beside a read that is under way only what is quickly read
         let busy = self.part.map(|p| p.0);
+        // one that nobody waits for makes room also for what could be read beside it: it would slow the reply down after that
+        if busy.is_some_and(|b| self.run[b].as_ref().is_some_and(|l| l.aside(self.cfg.hold)) && self.yields(b, &readers)) {
+            return true;
+        }
         let quick = busy.and_then(|b| readers.iter().copied().find(|&s| s != b && self.quick(s)));
         let reader = quick.or(busy).or_else(|| self.first(&readers));
         let t0 = Instant::now();
@@ -322,7 +364,7 @@ impl<M: Model> Core<M> {
                 let short = self.run[seat].as_ref().is_some_and(|l| left(l) <= self.cfg.short);
                 if busy != Some(seat) {
                     self.read(seat, if busy.is_some() { QUICK_PART } else { usize::MAX });
-                } else if (self.first(&readers) == busy && !self.model.read_anew()) || !self.pause(seat) {
+                } else if !self.interrupts(seat, &readers) {
                     let r = self.model.read_on(if writing { Duration::ZERO } else { WAIT });
                     self.after_read(seat, r);
                 }
@@ -341,15 +383,17 @@ impl<M: Model> Core<M> {
         true
     }
 
-    /// Whose prompt is read first: one that has waited too long, else the one of which the least is left.
+    /// Whose prompt is read first: one that has waited too long, else the one of which the least is left. One that nobody waits for comes last.
     fn first(&self, readers: &[usize]) -> Option<usize> {
         let left = |s: usize| match &self.run[s] {
             Some(Live { phase: Phase::Reading(pos), units, .. }) => units.len() - pos,
             _ => usize::MAX,
         };
         let turn = |s: usize| self.run[s].as_ref().map_or_else(Instant::now, |l| l.turn);
-        let waited = readers.iter().copied().filter(|&s| turn(s).elapsed() >= self.cfg.turn).min_by_key(|&s| turn(s));
-        waited.or_else(|| readers.iter().copied().min_by_key(|&s| left(s)))
+        let aside = |s: usize| self.run[s].as_ref().is_some_and(|l| l.aside(self.cfg.hold));
+        let nobody = readers.iter().all(|&s| aside(s));
+        let waited = readers.iter().copied().filter(|&s| (nobody || !aside(s)) && turn(s).elapsed() >= self.cfg.turn).min_by_key(|&s| turn(s));
+        waited.or_else(|| readers.iter().copied().min_by_key(|&s| (aside(s), left(s))))
     }
 
     /// Interrupt the read that is under way, if that is possible now.
@@ -366,6 +410,37 @@ impl<M: Model> Core<M> {
                 true
             }
         }
+    }
+
+    /// The read that is under way does not go on now: another one comes first, or it is better begun anew.
+    fn interrupts(&mut self, seat: usize, readers: &[usize]) -> bool {
+        let wanted = self.first(readers) != Some(seat) || self.model.read_anew();
+        (wanted && self.pause(seat)) || self.yields(seat, readers)
+    }
+
+    /// Give up the read that is under way, of which little is done: for a conversation that goes on with less, once; and if nobody waits for it ([`ASIDE`]) for any other
+    /// prompt, again and again within [`Config::hold`].
+    fn yields(&mut self, seat: usize, readers: &[usize]) -> bool {
+        let live = self.run[seat].as_ref().unwrap();
+        let aside = live.aside(self.cfg.hold);
+        if live.stats.gave_way && !aside {
+            return false;
+        }
+        let Some((rows, done)) = self.model.read_begun() else { return false };
+        let comes = |s: &usize| {
+            let Some(Live { phase: Phase::Reading(pos), units, job, .. }) = &self.run[*s] else { return false };
+            let (left, normal) = (units.len() - pos, job.max_tokens > ASIDE);
+            let goes_on = *pos > left && comes_first(left, rows, done);
+            *s != seat && ((goes_on && (aside || normal)) || (aside && normal && done <= 0.25))
+        };
+        // (or it has the last seat, and one that somebody waits for has none)
+        let wanted = || aside && done <= 0.25 && self.run.iter().all(Option::is_some) && self.queue.iter().any(|l| !l.aside(self.cfg.hold));
+        if !readers.iter().any(comes) && !wanted() {
+            return false;
+        }
+        self.run[seat].as_mut().unwrap().stats.gave_way = true;
+        self.again(seat);
+        true
     }
 
     /// Is there so little left to read in a seat that it need not wait for the read that is under way?
@@ -480,6 +555,7 @@ impl<M: Model> Core<M> {
         self.load.running.fetch_sub(1, SeqCst);
         self.load.waiting.fetch_add(1, SeqCst);
         live.phase = Phase::Reading(0);
+        live.unseated = live.first_token.is_none().then(Instant::now);
         self.queue.push_front(live);
     }
 
@@ -520,9 +596,17 @@ impl<M: Model> Core<M> {
         live.done(reason);
     }
 
+    /// Has this one, which waits, to let the others have their replies first? (Without a seat, which somebody else may want.)
+    fn held(&self, l: &Live) -> bool {
+        let with = |o: &Live| l.stats.gave_way || (o.job.max_tokens > ASIDE && o.came.max(l.came) - o.came.min(l.came) < TOGETHER);
+        l.aside(self.cfg.hold) && self.run.iter().flatten().any(|o| !matches!(o.phase, Phase::Over(_)) && with(o))
+    }
+
     fn admit(&mut self) {
         while self.down.is_none() && self.run.iter().any(Option::is_none) {
-            let Some(mut live) = self.queue.pop_front() else { return };
+            let next = self.queue.iter().position(|l| !l.aside(self.cfg.hold)).or_else(|| self.queue.iter().position(|l| !self.held(l)));
+            let Some(i) = next else { return };
+            let mut live = self.queue.remove(i).expect("index in range");
             self.load.waiting.fetch_sub(1, SeqCst);
             let (seat, pos) = match self.model.open(live.talk()) {
                 Ok(o) => o,
@@ -533,9 +617,13 @@ impl<M: Model> Core<M> {
             };
             self.load.running.fetch_add(1, SeqCst);
             live.phase = Phase::Reading(pos);
+            if let (Some(t), Some(a)) = (live.unseated.take(), &mut live.admitted) {
+                *a += t.elapsed();
+            }
             if live.admitted.is_none() {
                 live.admitted = Some(Instant::now());
                 live.stats.reused = pos as u32;
+                live.told = pos;
                 live.send(Event::Reading { done: pos as u32, reused: pos as u32, total: live.prompt() as u32 });
             }
             self.run[seat] = Some(live);
@@ -547,7 +635,8 @@ impl<M: Model> Core<M> {
         let live = self.run[seat].as_mut().unwrap();
         let Phase::Reading(pos) = live.phase else { return };
         live.turn = Instant::now();
-        let to = live.units.len().min(pos.saturating_add(part));
+        let all = live.units.len();
+        let to = if all - pos <= part.saturating_add(LAST_PART) { all } else { pos + part };
         let r = self.model.read(seat, live.talk(), to);
         if matches!(r, Ok(None)) {
             self.part = Some((seat, to));
@@ -717,5 +806,20 @@ impl<M: Model> Core<M> {
             live.phase = Phase::Over(Instant::now());
             let _ = self.model.stop(seat);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::comes_first;
+
+    /// A client's small request of 1,900 tokens (1.34 s) and its conversation, which goes on a moment later.
+    #[test]
+    fn a_block_is_given_up_only_early_and_for_much_less() {
+        for (n, latest) in [(40, 0.14), (124, 0.25), (435, 0.18), (900, 0.08), (1300, 0.01)] {
+            assert!(comes_first(n, 1900, latest), "{n} positions at {latest}");
+            assert!(!comes_first(n, 1900, latest + 0.05), "{n} positions at {latest} + 0.05");
+        }
+        assert!(!comes_first(1500, 1900, 0.0) && !comes_first(3000, 1900, 0.0));
     }
 }

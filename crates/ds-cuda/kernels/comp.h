@@ -121,7 +121,8 @@ typedef struct DspSelJob {
 } DspSelJob;
 uint64_t dsp_select_bytes(int32_t max_n);
 int32_t dsp_select(const DspSelJob* jobs, int32_t njobs, void* scratch, int32_t max_n, void* stream);
-// The same with the selection of dsp_step_fast (tests).
+// The same with the selection of dsp_step_fast (tests): k up to 2048, idx and cnt are needed, scratch of dsp_select_fast_bytes(max_n).
+uint64_t dsp_select_fast_bytes(int32_t max_n);
 int32_t dsp_select_fast(const DspSelJob* jobs, int32_t njobs, void* scratch, int32_t max_n, void* stream);
 
 // Fill device memory with 0xff bytes: NaN as float, -1 as int (state that nobody has written yet must show up as a wrong result).

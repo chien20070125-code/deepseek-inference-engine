@@ -535,7 +535,6 @@ int sel_chunks(int n) { return (n + SEL_CHUNK - 1) / SEL_CHUNK; }
 // behind them (times 1/4, for the two doublings), and its head weights in iw_raw.
 constexpr int QB = 32, NQ = IQ / QB;              // rows of the query matrix a block of k_prep does: one group; groups of a query
 constexpr int CB = 8;                             // rows of a candidate block
-constexpr int HBINS = 4096, HSHIFT = 20;          // histogram of the values to choose from: the leading 12 bits of okey()
 __device__ __forceinline__ int8_t* q_codes(const DspLayer& a, int t) { return (int8_t*) (a.iq_raw + (size_t) t * IQ); }
 __device__ __forceinline__ float* q_scales(const DspLayer& a, int t) { return a.iq_raw + (size_t) t * IQ + IQ / 4; }
 
@@ -565,7 +564,7 @@ struct FromParts {
 
 // Group b of the queries: 32 rows of the matrix (two a warp), rope on the upper half of a head, FP4.
 template <int TT>
-__device__ __forceinline__ void make_query(const DspLayer& a, const DspParts& in, const float* qr, uint32_t* hist, int T) {
+__device__ __forceinline__ void make_query(const DspLayer& a, const DspParts& in, const float* qr, int T) {
     __shared__ __align__(16) float xs[TT][QL];
     __shared__ float y[TT][QB];
     constexpr int NW = QL / 256, NX = (TT * QL / 4 + 511) / 512;
@@ -588,7 +587,6 @@ __device__ __forceinline__ void make_query(const DspLayer& a, const DspParts& in
         const int i = threadIdx.x + 512 * j;
         if (i < T * QL / 4) ((float4*) xs)[i] = v[j];
     }
-    if (const int i = b * 512 + threadIdx.x; i < 2 * T * HBINS / 4) ((uint4*) hist)[i] = uint4{};  // for k_rank
     __syncthreads();
 #pragma unroll
     for (int r = 0; r < 2; ++r) {
@@ -638,11 +636,11 @@ __device__ __forceinline__ void make_query(const DspLayer& a, const DspParts& in
 
 // Blocks 0 .. nq - 1: the groups of the queries, nq = NQ or 0. Behind them a block per row for the compressor. qr: T x 1280.
 template <int TT>
-__global__ void __launch_bounds__(512) k_prep(DspLayer a, DspParts in, const DslStep* st, const float* qr, uint32_t* hist, int T, int nq) {
+__global__ void __launch_bounds__(512) k_prep(DspLayer a, DspParts in, const DslStep* st, const float* qr, int T, int nq) {
     __shared__ float scale[TM];
     let_next_start();
     if (blockIdx.x < nq) {
-        make_query<TT>(a, in, qr, hist, T);
+        make_query<TT>(a, in, qr, T);
         return;
     }
     const int t = blockIdx.x - nq, e = threadIdx.x, w = e >> 5;
@@ -658,14 +656,18 @@ __global__ void __launch_bounds__(512) k_prep(DspLayer a, DspParts in, const Dsl
     compress(a, st, t, src);
 }
 
+// An instruction of a warp multiplies 16 keys (rows) by 8 heads of a query (columns): the 32 values of each that share a scale, as exact sums of whole
+// numbers. With r = lane / 4 and l = lane % 4 a lane brings values 8 l .. 8 l + 7 of rows r and r + 8 and of column r, and gets the sums of rows r, r, r + 8,
+// r + 8 with columns 2 l, 2 l + 1, 2 l, 2 l + 1. They start at the bits of the float TOP, so they come out as the floats TOP + sum and need no conversion.
+constexpr float TOP = 12582912.f;                 // 1.5 * 2^23: one more in its bits is one more in its value
+constexpr uint32_t TOP_BITS = 0x4B400000u;
+constexpr int KEYS = 16;
+constexpr int GROUP = 32;                         // rows whose largest score k_choose looks at first when there are many
+int groups(int rows) { return rows / GROUP + 1; }
+
 __device__ __forceinline__ uint32_t prmt(uint32_t a, uint32_t b, uint32_t s) {
     uint32_t r;
     asm("prmt.b32 %0, %1, %2, %3;" : "=r"(r) : "r"(a), "r"(b), "r"(s));
-    return r;
-}
-__device__ __forceinline__ int dot4(uint32_t x, uint32_t y, int c) {
-    int r;
-    asm("dp4a.s32.s32 %0, %1, %2, %3;" : "=r"(r) : "r"(x), "r"(y), "r"(c));
     return r;
 }
 // Four FP4 codes as bytes, twice the value.
@@ -673,76 +675,152 @@ __device__ __forceinline__ uint32_t codes4(uint32_t c) {
     const uint32_t m = c & 0x7777u, s = prmt(0x0000ff00u, 0u, (c >> 3) & 0x1111u);
     return (prmt(0x03020100u, 0x0c080604u, m) & ~s) | (prmt(0xfdfeff00u, 0xf4f8fafcu, m) & s);
 }
-// Warp = `per` places of row t's list of candidates, lane = head. The list is that of the rows, or of the candidate blocks' rows. With the blocks to
-// be made as well, per is CB and a warp has the rows of one of them.
-__global__ void __launch_bounds__(256) k_rank(DspLayer a, const DslStep* st, uint32_t* hist, int per, int T) {
-    __shared__ __align__(16) uint32_t ks[8][32];
-    const int t = blockIdx.y, lane = threadIdx.x & 31, w = threadIdx.x >> 5, first = (blockIdx.x * 8 + w) * per;
-    let_next_start();
-    const DslRow rw = st->row[t];
-    after_previous();
-    const RowPlan p = row_plan(a, rw.pos);
-    const int n = !p.score ? 0 : p.restricted ? a.picks.nblocks[t] * CB : p.n;
-    if (first >= n) return;
-    uint4 q[8];
-#pragma unroll
-    for (int i = 0; i < 8; ++i) q[i] = ((const uint4*) q_codes(a, t))[lane * 8 + i];
-    const float4 qs = ((const float4*) q_scales(a, t))[lane];
-    const float iw = a.iw_raw[t * IH + lane];
-    const uint8_t* const keys = dsp_seat_keys(a.store, rw.seat);
-    uint32_t code[CB], scale[CB];
-    bool on[CB];
-#pragma unroll
-    for (int j = 0; j < CB; ++j) {
-        const int i = first + j;
-        on[j] = j < per && i < n;
-        if (!on[j]) continue;
-        const int g = p.restricted ? a.picks.blocks[t * DSP_MAX_CAND + i / CB] * CB + i % CB : i;
-        on[j] = g < p.n;
-        if (!on[j]) continue;
-        const uint8_t* const key = pk_key_row(keys, g);
-        code[j] = ((const uint16_t*) key)[lane];
-        scale[j] = *(const uint32_t*) (key + PK_KEY_D / 2);
-    }
-    float best = -INFINITY;
-#pragma unroll
-    for (int j = 0; j < CB; ++j) {
-        if (j >= per || first + j >= n) break;
-        float v = -INFINITY;
-        if (on[j]) {
-            ks[w][lane] = codes4(code[j]);
-            __syncwarp();
-            float d = 0.f;
-#pragma unroll
-            for (int b = 0; b < IHD / 32; ++b) {
-                const uint4 k0 = ((const uint4*) ks[w])[2 * b], k1 = ((const uint4*) ks[w])[2 * b + 1], q0 = q[2 * b], q1 = q[2 * b + 1];
-                int s = dot4(q0.x, k0.x, 0);
-                s = dot4(q0.y, k0.y, s); s = dot4(q0.z, k0.z, s); s = dot4(q0.w, k0.w, s);
-                s = dot4(q1.x, k1.x, s); s = dot4(q1.y, k1.y, s); s = dot4(q1.z, k1.z, s); s = dot4(q1.w, k1.w, s);
-                d += (float) s * ((b == 0 ? qs.x : b == 1 ? qs.y : b == 2 ? qs.z : qs.w) * pk_ue8m0_value((uint8_t) (scale[j] >> (8 * b))));
-            }
-            __syncwarp();
-            v = warp_dot(d < 0.f ? 0.f : d, iw).x * (1.f / 64.f);  // NaN (a key never written) stays NaN
-        }
-        best = fmaxf(best, v);
-        if (lane) continue;
-        a.score[(size_t) t * a.store.max_rows + first + j] = v;
-        if (v > -INFINITY) atomicAdd(hist + t * HBINS + (okey(v) >> HSHIFT), 1u);
-    }
-    if (lane || !p.make_cand) return;
-    const int b = first / CB;
-    if (b == (p.n - 1) / CB) best = INFINITY;  // the block of the newest row
-    a.bmax[(size_t) t * a.picks.max_blocks + b] = best;
-    if (best > -INFINITY) atomicAdd(hist + (T + t) * HBINS + (okey(best) >> HSHIFT), 1u);
+// Sums in two floats. hi + lo += d * w:
+__device__ __forceinline__ void add_product(float& hi, float& lo, float d, float w) {
+    const float p = __fmul_rn(d, w), s = __fadd_rn(hi, p), v = __fsub_rn(s, hi);
+    const float e = __fadd_rn(__fsub_rn(hi, __fsub_rn(s, v)), __fsub_rn(p, v));  // s + e = hi + p exactly
+    lo = __fadd_rn(lo, __fadd_rn(__fmaf_rn(d, w, -p), e));
+    hi = s;
+}
+// hi + lo += h + l; hi is the rounded sum then, as in warp_dot.
+__device__ __forceinline__ void add_two(float& hi, float& lo, float h, float l) {
+    const float s = __fadd_rn(hi, h), v = __fsub_rn(s, hi);
+    const float e = __fadd_rn(__fsub_rn(hi, __fsub_rn(s, v)), __fsub_rn(h, v));
+    const float r = __fadd_rn(__fadd_rn(lo, l), e);
+    hi = __fadd_rn(s, r);
+    lo = __fsub_rn(r, __fsub_rn(hi, s));
 }
 
-// The exact choice of the k largest of n values by one block of 1024 threads.
+template <int TT>
+struct RankMem {
+    __align__(16) uint2 q[TT][IH / 8][4][8][4];   // [row][eight heads][32 values][head][l]
+    __align__(16) float s[TT][IH / 8][4][8];      // [row][eight heads][l][32 values, head 2 l or 2 l + 1]
+    __align__(8) float w[TT][IH];
+    int own[TT];                                  // of the places: those that the row may choose
+};
+// What a lane has of 16 keys: its values for each scale, the scales of its two keys, whether these are there.
+struct Keys {
+    uint32_t v[4][4];
+    float s[4][2];
+    bool on[2];
+};
+// Block (x, y): places x * each .. of the compressed rows, for row y of the window and those behind it of the same conversation, whose own blocks leave. In
+// a layer that obeys candidate blocks it does row y alone: the places are those of the rows of its blocks. A warp takes 16 HV places at a time. k_choose
+// needs the largest score of every GROUP places (HV = 2) and of every candidate block, if those are to be made.
+template <int TT, int HV>
+__global__ void __launch_bounds__(256) k_rank(DspLayer a, const DslStep* st, float* top, int each, int T) {
+    __shared__ RankMem<TT> m;
+    const int tid = threadIdx.x, lane = tid & 31, r = lane >> 2, l = lane & 3, y = blockIdx.y, x0 = blockIdx.x * each;
+    let_next_start();
+    const DslRow rw = st->row[y];
+    int rows = 1;
+    if (a.cand_role != DSP_CAND_USE) {
+        if (rw.first != y) return;
+        while (rows < TT && y + rows < T && st->row[y + rows].first == y) ++rows;
+    }
+    const RowPlan p = row_plan(a, rw.pos + rows - 1);  // the last row may see the most
+    after_previous();
+    const int n = !p.score ? 0 : p.restricted ? a.picks.nblocks[y] * CB : p.n;
+    if (x0 >= n) return;
+    for (int t = 0; t < rows; ++t) {
+        ((uint4*) m.q[t][tid >> 6][(tid >> 1) & 3][(tid >> 3) & 7])[tid & 1] = ((const uint4*) q_codes(a, y + t))[tid];
+        const int h = tid >> 2, b = tid & 3;
+        if (h < IH) m.s[t][h >> 3][(h & 7) >> 1][2 * b + (h & 1)] = q_scales(a, y + t)[tid];
+        else if (h < IH + IH / 4) m.w[t][tid - 4 * IH] = a.iw_raw[(y + t) * IH + tid - 4 * IH];
+        if (tid == 0) m.own[t] = p.restricted ? n : (rw.pos + t + 1) / a.ratio;
+    }
+    __syncthreads();
+    const uint8_t* const keys = dsp_seat_keys(a.store, rw.seat);
+    const int32_t* const blocks = p.restricted ? a.picks.blocks + y * DSP_MAX_CAND : nullptr;
+    const int end = x0 + each < n ? x0 + each : n;
+    for (int g0 = x0 + (tid >> 5) * KEYS * HV; g0 < end; g0 += 8 * KEYS * HV) {
+        Keys k[HV];
+#pragma unroll
+        for (int u = 0; u < HV; ++u)
+#pragma unroll
+            for (int j = 0; j < 2; ++j) {
+                const int i = g0 + KEYS * u + CB * j + r, g = !blocks ? i : i < n ? blocks[i / CB] * CB + r : p.n;
+                const bool on = k[u].on[j] = i < n && g < p.n;
+                const uint32_t* const key = (const uint32_t*) pk_key_row(keys, g);
+                const uint32_t e = on ? key[PK_KEY_D / 8] : 0u;
+#pragma unroll
+                for (int b = 0; b < 4; ++b) {
+                    const uint32_t c = on ? key[4 * b + l] : 0u;
+                    k[u].v[b][j] = codes4(c);
+                    k[u].v[b][2 + j] = codes4(c >> 16);
+                    k[u].s[b][j] = pk_ue8m0_value((uint8_t) (e >> (8 * b)));
+                }
+            }
+        for (int t = 0; t < rows; ++t) {
+            const int own = m.own[t];
+            float best = -INFINITY;
+#pragma unroll
+            for (int u = 0; u < HV; ++u) {
+                float hi[2] = {0.f, 0.f}, lo[2] = {0.f, 0.f};
+#pragma unroll
+                for (int e = 0; e < IH / 8; ++e) {
+                    const float4 s0 = ((const float4*) m.s[t][e][l])[0], s1 = ((const float4*) m.s[t][e][l])[1];
+                    const float s[4][2] = {{s0.x, s0.y}, {s0.z, s0.w}, {s1.x, s1.y}, {s1.z, s1.w}};
+                    const float2 w = ((const float2*) m.w[t])[4 * e + l];
+                    float d[4];
+#pragma unroll
+                    for (int b = 0; b < 4; ++b) {
+                        const uint2 q = m.q[t][e][b][r][l];
+                        const uint32_t(&v)[4] = k[u].v[b];
+                        uint32_t c[4];
+                        asm("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%10,%10,%10};"
+                            : "=r"(c[0]), "=r"(c[1]), "=r"(c[2]), "=r"(c[3]) : "r"(v[0]), "r"(v[1]), "r"(v[2]), "r"(v[3]), "r"(q.x), "r"(q.y), "r"(TOP_BITS));
+#pragma unroll
+                        for (int i = 0; i < 4; ++i) {
+                            const float f = k[u].s[b][i >> 1], x = fmaf(__uint_as_float(c[i]), f, -TOP * f);  // exact: a scale is a power of two
+                            d[i] = b == 0 ? x * s[b][i & 1] : fmaf(x, s[b][i & 1], d[i]);
+                        }
+                    }
+#pragma unroll
+                    for (int i = 0; i < 4; ++i) add_product(hi[i >> 1], lo[i >> 1], d[i] < 0.f ? 0.f : d[i], i & 1 ? w.y : w.x);
+                }
+#pragma unroll
+                for (int j = 0; j < 2; ++j) {
+#pragma unroll
+                    for (int o = 1; o < 4; o <<= 1) {
+                        const float h = __shfl_xor_sync(~0u, hi[j], o), z = __shfl_xor_sync(~0u, lo[j], o);
+                        add_two(hi[j], lo[j], h, z);
+                    }
+                    const int i = g0 + KEYS * u + CB * j + r;
+                    const float v = k[u].on[j] ? hi[j] * (1.f / 64.f) : -INFINITY;  // NaN (a key never written) stays NaN
+                    if (l == j && i < n) a.score[(size_t) (y + t) * a.store.max_rows + i] = v;
+                    float big = i < own ? v : -INFINITY;
+#pragma unroll
+                    for (int o = 4; o < 32; o <<= 1) big = fmaxf(big, __shfl_xor_sync(~0u, big, o));
+                    if (p.make_cand && lane == j && i < n) {
+                        a.bmax[(size_t) (y + t) * a.picks.max_blocks + i / CB] = big;
+                        a.picks.cand[(size_t) (y + t) * a.picks.max_blocks + i / CB] = 0;
+                    }
+                    best = fmaxf(best, big);
+                }
+            }
+            if (HV > 1 && lane == 0) top[(size_t) (y + t) * (a.store.max_rows / GROUP + 1) + g0 / GROUP] = best;
+        }
+    }
+}
+
+// The k largest of n values, k <= 2 CTH, by one block of CTH threads. Of more than WHOLE values it goes only through the groups whose largest one can be among
+// the k: at least k values reach the k-th largest of the groups' largest, so none below that is chosen.
+constexpr int CTH = 1024, KEEP = 20, WHOLE = KEEP * CTH;  // KEEP: keys that a thread holds in registers
 struct Choice {
     const float* v;           // -inf and NaN are never chosen; of equal values the first ones are
     int n, k;
     int32_t *idx, *cnt;       // chosen places in increasing order and their number
-    uint8_t* flag;            // chosen or not, for each of the n; NULL = not wanted
-    const int32_t* blocks;    // value i belongs to row blocks[i / CB] * CB + i % CB, n <= 16384; NULL = to row i
+    uint8_t* flag;            // set for the chosen ones, all are zero before; NULL = not wanted
+    const int32_t* blocks;    // value i belongs to row blocks[i / CB] * CB + i % CB, n <= WHOLE; NULL = to row i
+    const float* top;         // the largest of every 2^wide values, wide >= 2; read if n > WHOLE
+    int wide;
+    bool newest;              // the last value counts as larger than all others
+};
+struct ChoiceMem {
+    uint32_t bin[CTH], low[32], high[32], lo;
+    int sums[32], left, over, got;
+    uint16_t near[WHOLE >> 2];
 };
 // The sum of c over the threads before this one; *total: over all.
 __device__ __forceinline__ int before_me(int c, int* sums, int* total) {
@@ -765,100 +843,178 @@ __device__ __forceinline__ int before_me(int c, int* sums, int* total) {
     *total = all;
     return low + inc - c;
 }
-// hist: how many values have which leading 12 bits. That gives those of the k-th largest key, two passes over the values the other 20.
-__device__ __forceinline__ void choose(const Choice& c, const uint32_t* hist) {
-    constexpr int N = 1024, KEEP = 16;
-    __shared__ int sums[32], need_;
-    __shared__ uint32_t h[N], thr_;
-    const int i = threadIdx.x, R = (c.n + N - 1) / N, r0 = i * R;  // this thread's values: r0 .. r0 + R - 1
-    uint32_t key[KEEP];
+// MANY: a thread may have more keys than KEEP and then reads them anew each time. Without it the function ends with false when that would be needed.
+template <bool MANY>
+__device__ __forceinline__ bool choose_from(const Choice& c, ChoiceMem& m) {
+    constexpr int ALL = 0x7fffffff;
+    const int i = threadIdx.x, w = c.wide, low = (1 << w) - 1;
+    uint32_t key[KEEP];                  // 0: cannot be chosen
+    uint32_t lo = 0, hi = 0;             // the key looked for is one of lo .. hi; the last value has hi if c.newest, which none of the others has. 0: not known yet
+    int need = 0, total = 0;             // how many of those that have it are chosen; the latest sum over the block
+    const float* v;                      // the values it goes through: n of them, or those of the groups in m.near
+    int n, from, mine, most;             // this thread has places from .. from + mine - 1, none has more than `most`
+    bool near = false;
+    const auto place = [&](int p) { return near ? (m.near[p >> w] << w) + (p & low) : p; };
+    const auto mark = [&](int o) {
+        const int last = (near ? (total - 1) << w | ((n - 1) & low) : n - 1) - from;
+        if (!c.newest || last < o || last >= mine) return;
+#pragma unroll
+        for (int q = 0; q < KEEP; ++q)
+            if (o + q == last) key[q] = hi;
+    };
     const auto load = [&](int o) {
-        float v[KEEP];
+        float x[KEEP];
 #pragma unroll
-        for (int q = 0; q < KEEP; ++q) v[q] = o + q < R && r0 + o + q < c.n ? c.v[r0 + o + q] : -INFINITY;
+        for (int q = 0; q < KEEP; ++q) {
+            const int p = o + q < mine ? place(from + o + q) : n;
+            x[q] = p < n ? v[p] : -INFINITY;
+        }
 #pragma unroll
-        for (int q = 0; q < KEEP; ++q) key[q] = v[q] > -INFINITY ? okey(v[q]) : 0u;
+        for (int q = 0; q < KEEP; ++q) key[q] = x[q] > -INFINITY ? okey(x[q]) : 0u;
+        if (hi) mark(o);
     };
+    // f(o) for every KEEP keys of this thread, those of places from + o ..
     const auto each = [&](const auto& f) {
-        for (int o = 0; o < R; o += KEEP) {
-            if (R > KEEP) load(o);
-#pragma unroll
-            for (int q = 0; q < KEEP; ++q) f(o + q, key[q]);
+        for (int o = 0; !o || (MANY && o < most); o += KEEP) {
+            if (MANY && most > KEEP) load(o);
+            f(o);
         }
     };
-    const uint4 bin = ((const uint4*) hist)[N - 1 - i];  // the largest keys in thread 0
-    int32_t bl[3] = {0, 0, 0};
+    const auto bits = [&](const auto& f) {
+        uint32_t b = 0;
 #pragma unroll
-    for (int q = 0; q < 3; ++q)
-        if (c.blocks && (r0 / CB + q) * CB < c.n) bl[q] = c.blocks[r0 / CB + q];
-    if (R <= KEEP) load(0);
-    int total, at = before_me(bin.x + bin.y + bin.z + bin.w, sums, &total);
-    const bool all = total <= c.k;
-    const int num[4] = {(int) bin.w, (int) bin.z, (int) bin.y, (int) bin.x};
+        for (int q = 0; q < KEEP; ++q) b |= (uint32_t) f(key[q]) << q;
+        return b;
+    };
+    int bl[4] = {0, 0, 0, 0};
+    for (bool top = c.n > WHOLE && c.n >> w < 65535;; top = false) {
+        v = top ? c.top : c.v;
+        n = top ? (c.n + low) >> w : c.n;
+        const int all = near ? total << w : n, a = all / CTH, b = all % CTH;
+        if (!MANY && all > WHOLE) return false;
+        from = i * a + i * b / CTH;
+        mine = (i + 1) * a + (i + 1) * b / CTH - from;
+        most = (all + CTH - 1) / CTH;
 #pragma unroll
-    for (int q = 0; q < 4; ++q) {
-        if (!all && at < c.k && c.k <= at + num[q]) {
-            thr_ = 4 * (N - 1 - i) + 3 - q;
-            need_ = c.k - at;
+        for (int q = 0; q < 4; ++q)
+            if (c.blocks && (from / CB + q) * CB < n) bl[q] = c.blocks[from / CB + q];
+        load(0);
+        if (!hi) {  // first bounds: every thread has one key that reaches lo, or two if so many are to be chosen; none is above hi
+            uint32_t x1 = 0, x2 = 0;
+            each([&](int) {
+#pragma unroll
+                for (int q = 0; q < KEEP; ++q) {
+                    const uint32_t x = key[q];
+                    x2 = max(x2, min(x1, x));
+                    x1 = max(x1, x);
+                }
+            });
+            uint32_t h = x1;
+            if (c.k > CTH) x1 = x2;
+#pragma unroll
+            for (int o = 16; o > 0; o >>= 1) {
+                x1 = min(x1, __shfl_xor_sync(~0u, x1, o));
+                h = max(h, __shfl_xor_sync(~0u, h, o));
+            }
+            if ((i & 31) == 0) {
+                m.low[i >> 5] = x1;
+                m.high[i >> 5] = h;
+            }
+            __syncthreads();
+            x1 = m.low[i & 31];
+            h = m.high[i & 31];
+#pragma unroll
+            for (int o = 16; o > 0; o >>= 1) {
+                x1 = min(x1, __shfl_xor_sync(~0u, x1, o));
+                h = max(h, __shfl_xor_sync(~0u, h, o));
+            }
+            lo = max(x1, 1u);
+            hi = h + 1;
+            mark(0);
         }
-        at += num[q];
-    }
-    __syncthreads();
-    uint32_t thr = all ? 0u : thr_;  // the leading bits of the k-th largest key; of those that have them, `need` are to be chosen
-    int need = all ? 0 : need_;
-    for (int s = 10; s >= 0 && !all; s -= 10) {
-        h[i] = 0;
-        __syncthreads();
-        each([&](int, uint32_t k) {
-            const bool in = k >> (s + 10) == thr;
-            const unsigned m = __ballot_sync(~0u, in);
-            if (!in) return;
-            const uint32_t d = (k >> s) & (N - 1);
-            int same;
-            __match_all_sync(m, d, &same);  // many equal values: one addition a warp
-            if (!same) atomicAdd(h + d, 1u);
-            else if ((i & 31) == __ffs(m) - 1) atomicAdd(h + d, (uint32_t) __popc(m));
-        });
-        __syncthreads();
-        const int here = h[N - 1 - i];
-        at = before_me(here, sums, &total);
-        if (at < need && need <= at + here) {
-            thr_ = thr << 10 | (N - 1 - i);
-            need_ = need - at;
+        // The key of the k-th largest, by histograms of ever smaller parts of lo .. hi. Among the groups any lower bound does that not too many of them reach.
+        const int enough = top ? WHOLE >> w : 0;
+        int left = c.k, over = 0;        // it is the left-th largest of those in lo .. end, `over` are above
+        uint32_t end = hi;
+        for (bool first = true;; first = false) {
+            const uint32_t span = end - lo;
+            const int s = max(22 - __clz(span), 0);  // span >> s < CTH
+            m.bin[i] = 0;
+            __syncthreads();
+            each([&](int) {
+#pragma unroll
+                for (int q = 0; q < KEEP; ++q)
+                    if (const uint32_t d = key[q] - lo; d <= span) atomicAdd(m.bin + (d >> s), 1u);
+            });
+            __syncthreads();
+            const int here = m.bin[CTH - 1 - i], at = before_me(here, m.sums, &total);
+            if (first && total <= left) {  // no more than are to be chosen
+                need = ALL;
+                break;
+            }
+            if (at < left && left <= at + here) {
+                m.lo = lo + ((uint32_t) (CTH - 1 - i) << s);
+                m.left = left - at;
+                m.over = over + at;
+                m.got = over + at + here;
+            }
+            __syncthreads();
+            lo = m.lo;
+            need = left = m.left;
+            over = m.over;
+            const int got = m.got;
+            __syncthreads();
+            if (s == 0 || got <= enough) break;
+            end = min(end, lo + (1u << s) - 1);
         }
-        __syncthreads();
-        thr = thr_;
-        need = need_;
+        if (!top) break;
+        int own = 0;
+        each([&](int) { own += __popc(bits([&](uint32_t x) { return x >= lo; })); });
+        int to = before_me(own, m.sums, &total);
+        if (total <= enough) {           // else very many have the same value
+            each([&](int o) {
+                for (uint32_t b = bits([&](uint32_t x) { return x >= lo; }); b; b &= b - 1) m.near[to++] = (uint16_t) (from + o + __ffs(b) - 1);
+            });
+            near = true;
+            __syncthreads();
+        }
+        if (need == ALL) lo = 1;         // fewer than k groups have anything to choose: no bound
     }
     int above = 0, equal = 0;
-    each([&](int, uint32_t k) {
-        above += k > thr;
-        equal += k == thr && !all;
+    each([&](int) {
+        above += __popc(bits([&](uint32_t x) { return x > lo; }));
+        equal += __popc(bits([&](uint32_t x) { return x == lo; }));
     });
-    int take = need - before_me(equal, sums, &total);
+    int take = need - before_me(equal, m.sums, &total);
     take = take < 0 ? 0 : take < equal ? take : equal;
-    at = before_me(above + take, sums, &total);
-    each([&](int q, uint32_t k) {
-        bool sel = k > thr;
-        if (k == thr && !all && take > 0) {
-            sel = true;
-            --take;
+    int at = before_me(above + take, m.sums, &total);
+    each([&](int o) {
+        uint32_t b = bits([&](uint32_t x) { return x > lo; }), e = bits([&](uint32_t x) { return x == lo; });
+        for (; e && take > 0; e &= e - 1, --take) b |= e & (0u - e);
+        for (; b; b &= b - 1) {
+            const int p = place(from + o + __ffs(b) - 1), j = p / CB - from / CB;
+            c.idx[at++] = c.blocks ? (j == 0 ? bl[0] : j == 1 ? bl[1] : j == 2 ? bl[2] : bl[3]) * CB + p % CB : p;
+            if (c.flag) c.flag[p] = 1;
         }
-        const int r = r0 + q, b = r / CB - r0 / CB;
-        if (sel) c.idx[at++] = c.blocks ? (b == 0 ? bl[0] : b == 1 ? bl[1] : bl[2]) * CB + r % CB : r;
-        if (c.flag && q < R && r < c.n) c.flag[r] = sel;
     });
     if (i == 0) *c.cnt = total;
+    return true;
+}
+__device__ __noinline__ void choose_many(const Choice& c, ChoiceMem& m) { choose_from<true>(c, m); }
+__device__ __forceinline__ void choose(const Choice& c, ChoiceMem& m) {
+    if (!choose_from<false>(c, m)) choose_many(c, m);
 }
 
 // Blocks 0 .. T - 1: the rows; T .. 2 T - 1, when candidate blocks are to be made: those.
-__global__ void __launch_bounds__(1024) k_choose(DspLayer a, const DslStep* st, const uint32_t* hist, int T) {
+__global__ void __launch_bounds__(CTH) k_choose(DspLayer a, const DslStep* st, const float* top, int T) {
+    __shared__ ChoiceMem m;
     const int j = blockIdx.x, t = j < T ? j : j - T, i = threadIdx.x;
     let_next_start();
     const RowPlan p = row_plan(a, st->row[t].pos);
     const int nb = p.restricted ? a.picks.nblocks[t] : 0;
     after_previous();
     int32_t* const blocks = a.picks.blocks + t * DSP_MAX_CAND;
+    const float* const tops = top + (size_t) t * (a.store.max_rows / GROUP + 1);
     Choice c;
     if (j < T) {
         int32_t* const idx = a.picks.idx + t * DSP_MAX_TOPK;
@@ -867,22 +1023,31 @@ __global__ void __launch_bounds__(1024) k_choose(DspLayer a, const DslStep* st, 
             if (i == 0) a.picks.cnt[t] = p.n;
             return;
         }
-        c = {a.score + (size_t) t * a.store.max_rows, p.restricted ? nb * CB : p.n, a.topk, idx, a.picks.cnt + t, nullptr, p.restricted ? blocks : nullptr};
+        c = {a.score + (size_t) t * a.store.max_rows, p.restricted ? nb * CB : p.n, a.topk, idx, a.picks.cnt + t, nullptr, p.restricted ? blocks : nullptr, tops, 5, false};
     } else {
         if (!p.make_cand) return;
-        c = {a.bmax + (size_t) t * a.picks.max_blocks, p.nb, a.cand_blocks, blocks, a.picks.nblocks + t, a.picks.cand + (size_t) t * a.picks.max_blocks, nullptr};
+        c = {a.bmax + (size_t) t * a.picks.max_blocks, p.nb, a.cand_blocks, blocks, a.picks.nblocks + t, a.picks.cand + (size_t) t * a.picks.max_blocks, nullptr, tops, 2, true};
     }
-    choose(c, hist + j * HBINS);
+    static_assert(GROUP == 1 << 5 && GROUP == CB << 2);
+    choose(c, m);
 }
-// For dsp_select_fast.
-__global__ void k_tally(const DspSelJob* jobs, uint32_t* hist) {  // grid (values, jobs)
+// For dsp_select_fast: the groups' largest values, as k_rank makes them.
+__host__ __device__ __forceinline__ int job_wide(const DspSelJob& j) { return j.k <= DSP_MAX_TOPK ? 5 : 2; }
+__global__ void k_tops(const DspSelJob* jobs, float* top, int stride) {  // grid (stride / 256, jobs)
     const DspSelJob j = jobs[blockIdx.y];
-    const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < j.n && j.v[i] > -INFINITY) atomicAdd(hist + blockIdx.y * HBINS + (okey(j.v[i]) >> HSHIFT), 1u);
+    const int g = blockIdx.x * blockDim.x + threadIdx.x, wide = job_wide(j), first = g << wide;
+    if (first >= j.n) return;
+    float best = -INFINITY;
+    for (int i = first; i < first + (1 << wide) && i < j.n; ++i) {
+        best = fmaxf(best, j.v[i]);
+        if (j.flag) j.flag[i] = 0;
+    }
+    top[(size_t) blockIdx.y * stride + g] = best;
 }
-__global__ void __launch_bounds__(1024) k_choose_jobs(const DspSelJob* jobs, const uint32_t* hist) {
+__global__ void __launch_bounds__(CTH) k_choose_jobs(const DspSelJob* jobs, const float* top, int stride) {
+    __shared__ ChoiceMem m;
     const DspSelJob j = jobs[blockIdx.x];
-    if (j.n > 0) choose({j.v, j.n, j.k, j.idx, j.cnt, j.flag, nullptr}, hist + blockIdx.x * HBINS);
+    if (j.n > 0) choose({j.v, j.n, j.k, j.idx, j.cnt, j.flag, nullptr, top + (size_t) blockIdx.x * stride, job_wide(j), false}, m);
 }
 // trk_hc's sums of squares for an x that is normed already.
 __global__ void k_unit(float* sq, float eps) {  // grid T, block TRK_BLOCKS
@@ -901,13 +1066,14 @@ extern "C" int32_t dsp_poison(void* p, uint64_t bytes) {
 
 extern "C" int32_t dsp_layer_bytes(void) { return (int32_t) sizeof(DspLayer); }
 
-// The scratch memory: what the simple selection needs, then the histograms of the fast one.
+// The scratch memory: what the simple selection needs, then the largest values of the groups for the fast one.
 static uint64_t simple_bytes(int max_n) {
     const uint64_t b = DSP_SEL_JOBS * (sizeof(DspSelJob) + sizeof(SelState) + BINS * sizeof(unsigned) + 2 * (uint64_t) sel_chunks(max_n > 0 ? max_n : 1) * sizeof(int));
     return (b + 255) / 256 * 256;
 }
-static uint32_t* fast_hist(void* scratch, int max_n) { return (uint32_t*) ((uint8_t*) scratch + simple_bytes(max_n)); }
-extern "C" uint64_t dsp_select_bytes(int32_t max_n) { return simple_bytes(max_n) + DSP_SEL_JOBS * HBINS * sizeof(uint32_t); }
+static float* fast_top(void* scratch, int max_n) { return (float*) ((uint8_t*) scratch + simple_bytes(max_n)); }
+extern "C" uint64_t dsp_select_bytes(int32_t max_n) { return simple_bytes(max_n) + (uint64_t) TM * groups(max_n) * sizeof(float); }
+extern "C" uint64_t dsp_select_fast_bytes(int32_t max_n) { return simple_bytes(max_n) + (uint64_t) DSP_SEL_JOBS * (max_n / 4 + 1) * sizeof(float); }
 
 namespace {
 SelArgs sel_args(void* scratch, int max_n) {
@@ -962,16 +1128,16 @@ extern "C" int32_t dsp_select_fast(const DspSelJob* jobs, int32_t njobs, void* s
     SelHost v = {};
     for (int j = 0; j < njobs; ++j) {
         v.j[j] = jobs[j];
-        if (jobs[j].n > max_n || (jobs[j].n > 0 && (jobs[j].k < 1 || !jobs[j].idx || !jobs[j].cnt))) return dsc_fail_(cudaErrorInvalidValue, "dsp_select_fast: a job");
+        if (jobs[j].n > max_n || (jobs[j].n > 0 && (jobs[j].k < 1 || jobs[j].k > 2 * CTH || !jobs[j].idx || !jobs[j].cnt))) return dsc_fail_(cudaErrorInvalidValue, "dsp_select_fast: a job");
     }
     DspSelJob* const dev = (DspSelJob*) scratch;
-    uint32_t* const hist = fast_hist(scratch, max_n);
-    CK(cudaMemsetAsync(hist, 0, DSP_SEL_JOBS * HBINS * sizeof(uint32_t), s));
+    float* const top = fast_top(scratch, max_n);
+    const int stride = max_n / 4 + 1;
     k_sel_set<<<1, DSP_SEL_JOBS, 0, s>>>(dev, v);
     CK(cudaGetLastError());
-    k_tally<<<dim3((max_n + 255) / 256, njobs), 256, 0, s>>>(dev, hist);
+    k_tops<<<dim3((stride + 255) / 256, njobs), 256, 0, s>>>(dev, top, stride);
     CK(cudaGetLastError());
-    k_choose_jobs<<<njobs, 1024, 0, s>>>(dev, hist);
+    k_choose_jobs<<<njobs, CTH, 0, s>>>(dev, top, stride);
     CK(cudaGetLastError());
     return 0;
 }
@@ -998,7 +1164,7 @@ extern "C" int32_t dsp_step(const DspLayer* lp, const float* x, const float* qr,
     cudaStream_t s = (cudaStream_t) stream;
     if (T < 1 || T > TM || !st) return dsc_fail_(cudaErrorInvalidValue, "dsp_step: rows");
     if (a.ratio < 1 || a.ratio - 1 + T > DSP_GRP_SLOTS || a.cand_block < 1 || a.cand_blocks < 1) return dsc_fail_(cudaErrorInvalidValue, "dsp_step: ratio / candidate parameters");
-    // ARCH 2.1 step 6 and 3.4: compressor (and the index key) of a KV source
+    // Compressor (and the index key) of a KV source
     if (a.is_source) {
         CKD(mv(a.fmt_comp_kv, a.comp_kv, x, a.ckr, HD, D, T, s));
         if (a.ratio > 1) CKD(mv(a.fmt_comp_gate, a.comp_gate, x, a.cgr, HD, D, T, s));
@@ -1006,7 +1172,7 @@ extern "C" int32_t dsp_step(const DspLayer* lp, const float* x, const float* qr,
         CK(cudaGetLastError());
     }
     if (!a.is_index) return 0;
-    // ARCH 3.5: which compressed rows each token attends to
+    // Which compressed rows each token attends to
     if (a.topk < 1 || a.topk > DSP_MAX_TOPK) return dsc_fail_(cudaErrorInvalidValue, "dsp_step: top-k outside 1 .. 512");
     k_take_all<<<T, DSP_MAX_TOPK, 0, s>>>(a, st);
     CK(cudaGetLastError());
@@ -1051,9 +1217,8 @@ extern "C" int32_t dsp_step_fast(const DspLayer* lp, const DspParts* in, const f
     if (T < 1 || T > TM || !st) return dsc_fail_(cudaErrorInvalidValue, "dsp_step_fast: rows");
     if (a.ratio < 1 || a.ratio - 1 + T > DSP_GRP_SLOTS || a.cand_block != CB || a.cand_blocks < 1 || a.cand_blocks > DSP_MAX_CAND) return dsc_fail_(cudaErrorInvalidValue, "dsp_step_fast: ratio / candidate parameters");
     if (a.is_index && (a.topk < 1 || a.topk > DSP_MAX_TOPK || a.fmt_ix_q_b != F_BF16)) return dsc_fail_(cudaErrorInvalidValue, "dsp_step_fast: top-k or the query matrix");
-    uint32_t* const hist = fast_hist(a.sel, a.store.max_rows);
     const int nq = a.is_index && n_score > 0 ? NQ : 0, grid = nq + (a.is_source ? T : 0);
-    if (grid) CK(pdl_launch(T == 1 ? k_prep<1> : T == 2 ? k_prep<2> : T <= 4 ? k_prep<4> : k_prep<TM>, dim3(grid), 512, stream, a, *in, st, qr, hist, (int) T, nq));
+    if (grid) CK(pdl_launch(T == 1 ? k_prep<1> : T == 2 ? k_prep<2> : T <= 4 ? k_prep<4> : k_prep<TM>, dim3(grid), 512, stream, a, *in, st, qr, (int) T, nq));
     if (!a.is_index) return 0;
     if (!nq) {
         k_take_all<<<T, DSP_MAX_TOPK, 0, (cudaStream_t) stream>>>(a, st);
@@ -1062,9 +1227,14 @@ extern "C" int32_t dsp_step_fast(const DspLayer* lp, const DspParts* in, const f
     }
     n_score = n_score < a.store.max_rows ? n_score : a.store.max_rows;
     if (a.cand_role == DSP_CAND_USE && n_score > a.cand_blocks * CB) n_score = a.cand_blocks * CB;
-    const int per = nb_cand > 0 || n_score > 4 * 1360 ? CB : n_score > 2 * 1360 ? 4 : n_score > 1360 ? 2 : 1;  // 1360 warps: 8 on each of 170 SMs
-    CK(pdl_launch(k_rank, dim3((n_score + 8 * per - 1) / (8 * per), T), 256, stream, a, st, hist, per, (int) T));
-    CK(pdl_launch(k_choose, dim3(nb_cand > 0 ? 2 * T : T), 1024, stream, a, st, hist, (int) T));
+    // Rows of a block: few when there are few, so that they spread over the GPU.
+    const bool many = n_score > WHOLE;
+    const int each = many ? (n_score / 512 + 255) / 256 * 256 : 8 * KEYS, tt = a.cand_role == DSP_CAND_USE ? 1 : T;
+    auto* const rank = many ? (tt == 1 ? k_rank<1, 2> : tt == 2 ? k_rank<2, 2> : tt <= 4 ? k_rank<4, 2> : k_rank<TM, 2>)
+                            : (tt == 1 ? k_rank<1, 1> : tt == 2 ? k_rank<2, 1> : tt <= 4 ? k_rank<4, 1> : k_rank<TM, 1>);
+    float* const top = fast_top(a.sel, a.store.max_rows);
+    CK(pdl_launch(rank, dim3((n_score + each - 1) / each, T), 256, stream, a, st, top, each, (int) T));
+    CK(pdl_launch(k_choose, dim3(nb_cand > 0 ? 2 * T : T), CTH, stream, a, st, top, (int) T));
     return 0;
 }
 

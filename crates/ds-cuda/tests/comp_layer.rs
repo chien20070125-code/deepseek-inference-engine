@@ -9,7 +9,7 @@
 //!        --prompt-file crates/ds-cuda/tests/data/prompt_long.txt --max-pos 1152 --detail-last 24
 //! (env DSRS_COMP_SHORT / DSRS_COMP_LONG for other folders). The short one uses a small top-k and few candidate blocks so that
 //! every path runs; the long one uses the model's own top-k 512. A missing dump fails the test. Run with
-//!   gpulock.sh cargo test --release -p ds-cuda --test comp_layer -- --ignored --test-threads 1 [short|long|repeat]
+//!   cargo test --release -p ds-cuda --test comp_layer -- --ignored --test-threads 1 [short|long|repeat]
 
 #[path = "layer_support/mod.rs"]
 mod layer_support;

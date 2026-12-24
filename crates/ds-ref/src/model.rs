@@ -436,7 +436,7 @@ impl Model {
         hc_split(&mix, scale, base, self.cfg.hc, if mutant() == 11 { 1 } else { self.cfg.hc_iters }, self.cfg.hc_eps)
     }
 
-    /// Engram (ARCH 4.3): adds `gate_k * value` to each stream.
+    /// Engram: adds `gate_k * value` to each stream.
     fn engram(&self, l: usize, li: usize, h: &mut [f32], st: &State, p: usize) -> Result<Vec<f32>> {
         let c = &self.cfg;
         let b = &self.blocks[l];
@@ -590,7 +590,7 @@ impl Model {
         matvec(&b.out_b, &oa)
     }
 
-    /// Compressor and indexer of block `l` (ratio > 0) for the token at position p (ARCH 3.4, 3.5), given the raw products:
+    /// Compressor and indexer of block `l` (ratio > 0) for the token at position p, given the raw products:
     /// `ckr` / `cgr` = compressor kv / gate x (KV source layers; gate only when ratio > 1), `iq_raw` = indexer q_b qr and
     /// `iw_raw` = indexer proj x (index sources; read only when the scores are needed). Pushes the finished compressed row and
     /// index key into the state; an index source replaces `topk` (and layer `cand_src` replaces `cand`).
@@ -653,7 +653,7 @@ impl Model {
         }
     }
 
-    /// Indexer (ARCH 3.5): which compressed rows the token at p attends to.
+    /// Indexer: which compressed rows the token at p attends to.
     #[allow(clippy::too_many_arguments)]
     fn indexer(&self, l: usize, ratio: usize, p: usize, iq_raw: &[f32], iw_raw: &[f32], st: &State, cand: &mut Option<Vec<bool>>, sp: &mut SparseDetail) -> Vec<usize> {
         let c = &self.cfg;
@@ -724,7 +724,7 @@ impl Model {
         Ok((rd(&b.exp_gate, c.dim, c.ff)?, rd(&b.exp_up, c.dim, c.ff)?, rd(&b.exp_down, c.ff, c.dim)?))
     }
 
-    /// MoE of block l (ARCH 2.3).
+    /// MoE of block l.
     fn moe(&self, l: usize, x: &[f32], picture: bool, tr: &mut Trace) -> Result<Vec<f32>> {
         let c = &self.cfg;
         let b = &self.blocks[l];

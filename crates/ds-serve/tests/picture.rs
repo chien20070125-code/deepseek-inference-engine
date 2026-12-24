@@ -1,5 +1,5 @@
 //! Picture intake against the Strata service. `data/picture_golden.bin` (and, when they were made,
-//! `runs/pic/full.bin` and `runs/pic/mutated.bin` in the worktree) come from a script (not copied) which
+//! `runs/pic/full.bin` and `runs/pic/mutated.bin`, which are not in the repository) come from a script (not copied) which
 //! runs the old Python code.
 
 use ds_serve::chat::ApiError;

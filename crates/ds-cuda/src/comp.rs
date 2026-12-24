@@ -102,6 +102,7 @@ extern "C" {
     fn dsp_matvec(fmt: i32, w: *const c_void, x: *const f32, y: *mut f32, rows: i32, k: i32, t: i32, stream: *mut c_void) -> i32;
     fn dsp_step_fast_alone(layer: *const DspLayer, x: *const f32, qr: *const f32, t: i32, step: *const c_void, n_score: i32, nb_cand: i32, scratch: *mut f32, stream: *mut c_void) -> i32;
     fn dsp_select_bytes(max_n: i32) -> u64;
+    fn dsp_select_fast_bytes(max_n: i32) -> u64;
     fn dsp_select(jobs: *const DspSelJob, njobs: i32, scratch: *mut c_void, max_n: i32, stream: *mut c_void) -> i32;
     fn dsp_select_fast(jobs: *const DspSelJob, njobs: i32, scratch: *mut c_void, max_n: i32, stream: *mut c_void) -> i32;
     fn dsp_poison(p: *mut c_void, bytes: u64) -> i32;
@@ -576,7 +577,7 @@ pub fn matvec(fmt: u32, w: &[u8], rows: usize, k: usize, x: &[f32]) -> Result<Ve
 pub fn select(lists: &[(&[f32], usize)], fast: bool) -> Result<Vec<(Vec<i32>, Vec<u8>)>, String> {
     let e = |e: crate::CudaError| e.to_string();
     let max_n = lists.iter().map(|l| l.0.len()).max().unwrap_or(0).max(1);
-    let scratch = new_buf(unsafe { dsp_select_bytes(max_n as i32) } as usize)?;
+    let scratch = new_buf(unsafe { if fast { dsp_select_fast_bytes(max_n as i32) } else { dsp_select_bytes(max_n as i32) } } as usize)?;
     let mut bufs = Vec::new();
     for (v, k) in lists {
         bufs.push((DevBuf::from_slice(v).map_err(e)?, new_buf(k * 4)?, new_buf(4)?, new_buf(v.len())?));

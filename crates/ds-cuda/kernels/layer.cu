@@ -159,7 +159,7 @@ int32_t matvec(int fmt, const void* w, const float* x, float* y, int rows, int k
 }
 
 // ---------------------------------------------------------------- hyper-connections
-// Partial dots of the 24 mix rows with the 20480 streams, and the partial sum of squares (ARCH 2.2).
+// Partial dots of the 24 mix rows with the 20480 streams, and the partial sum of squares.
 // grid (24, MIX_SPLIT), block 256; part[t][m][split], sq[t][split] (written by m == 0).
 template <int FMT>
 __global__ void k_hc_dots(const void* __restrict__ fn, const float* __restrict__ h, float* __restrict__ part, float* __restrict__ sq, int T) {
@@ -290,7 +290,7 @@ __global__ void k_engram_rows(const uint8_t* rows, DslAwait come, float* __restr
     e[blockIdx.x * EG_DIM + j] = d * (float) dsq_kv_iq4nl[k < 16 ? v & 15 : v >> 4];
 }
 
-// ---------------------------------------------------------------- Engram apply (ARCH 4.3): grid (4 streams, T), block 1024.
+// ---------------------------------------------------------------- Engram apply: grid (4 streams, T), block 1024.
 __global__ void k_engram(const float* __restrict__ h, const float* __restrict__ kv, const float* __restrict__ gw, float* __restrict__ out,
                          float* __restrict__ gates, float eps) {
     __shared__ double smd[32];
@@ -360,7 +360,7 @@ __global__ void k_rope_q(float* __restrict__ q, const float* __restrict__ freqs,
     v[2 * i + 1] = b;
 }
 
-// Softmax with sink over the window rows (lo .. pos) and the chosen compressed rows, inverse rope, FP8 (ARCH 3.6, step 8), in two
+// Softmax with sink over the window rows (lo .. pos) and the chosen compressed rows, inverse rope, FP8, in two
 // kernels. The rows of a query row t have fixed places in chunks of 32: the window's in the first 4 chunks, the compressed ones behind them.
 // k_attn leaves per chunk and head the largest score m, sum exp(score - m) and sum exp(score - m) row; k_attn_out adds these up. What is
 // added in which order depends on the query row alone.
@@ -636,7 +636,7 @@ __global__ void __launch_bounds__(256) k_attn_out(AttArgs a) {
     ((float4*) (a.o + (size_t) t * QB + (size_t) h * HD))[i] = v;
 }
 
-// ---------------------------------------------------------------- router (ARCH 2.3): grid T, block 384.
+// ---------------------------------------------------------------- router: grid T, block 384.
 struct Best {
     float v[32];
     int i[32], ok[32];

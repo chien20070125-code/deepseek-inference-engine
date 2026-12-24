@@ -1473,7 +1473,7 @@ int32_t Stage::create(const DscChainCfg& c) {
     CK(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking));
     uint64_t sd = c.seed * 1000003ull + 17;
     auto nsd = [&]() { sd = sd * 6364136223846793005ull + 1442695040888963407ull; return sd; };
-    // rope tables (ARCH 3.2)
+    // rope tables
     {
         float fw[32], fc[32];
         for (int i = 0; i < 32; ++i) {

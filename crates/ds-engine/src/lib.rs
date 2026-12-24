@@ -427,9 +427,9 @@ impl Engine {
         Ok(out)
     }
 
-    /// Does [`Engine::feed`] read these ids in bulk?
+    /// Does [`Engine::feed`] read these ids in bulk? (Beside a read that is under way there can only be windows.)
     pub fn in_bulk(&self, seat: usize, ids: &[u32]) -> bool {
-        ids.len() >= self.read_from || self.blind.get(seat) == Some(&true) || self.host.hash.picture.is_some_and(|p| ids.contains(&p))
+        (ids.len() >= self.read_from && self.reading.is_none()) || self.blind.get(seat) == Some(&true) || self.host.hash.picture.is_some_and(|p| ids.contains(&p))
     }
 
     /// The pictures of the conversation that is read next: every position with [`PICTURE_TOKEN`] needs its row.
@@ -536,6 +536,20 @@ impl Engine {
     pub fn read_reached(&self) -> usize {
         let part = |b: &Range<usize>| b.start + (b.len() as f64 * self.stages[0].read_share()) as usize;
         self.reading.as_ref().map_or(0, |r| r.blocks.front().map_or(self.pos(r.seat), part))
+    }
+
+    /// Rows of the block that a read has under way here.
+    pub fn read_rows(&self) -> usize {
+        self.reading.as_ref().and_then(|r| r.blocks.front()).map_or(0, |b| b.len())
+    }
+
+    /// Of a read from position 0 whose first block is under way here: the rows of that block, and about which share of its time is over. Nothing else would be
+    /// lost with it by [`Engine::stop_read`].
+    pub fn read_begun(&self) -> Option<(usize, f64)> {
+        let r = self.reading.as_ref()?;
+        let b = r.blocks.front().filter(|b| b.start == 0)?;
+        let first = &self.stages[0];
+        Some((b.len(), first.read_share() * first.layers().len() as f64 / self.host.cfg.n_layers as f64))
     }
 
     /// Give up the read that is under way, if there is one: its seat stands as after a read that failed.

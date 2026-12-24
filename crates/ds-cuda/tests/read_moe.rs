@@ -97,7 +97,7 @@ fn bytes(x: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// The expert sums as ds-ref computes them (ARCH 2.3, without the shared expert).
+/// The expert sums as ds-ref computes them (without the shared expert).
 fn reference(rows: &Rows, experts: &mut [Option<Expert>]) -> Vec<f64> {
     reference_of(rows, experts, |x| x.to_vec(), |a, b| dot(a, b) as f32)
 }

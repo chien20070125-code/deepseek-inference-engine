@@ -95,6 +95,9 @@ pub struct Counts {
     /// Rows for which the likely tokens were not enough and all logits were asked for, and the seconds that took.
     pub all: usize,
     pub all_s: f64,
+    /// Windows run for all replies meanwhile, and the experts that the CPUs computed for them, here and on the worker (by who has asked the engine for it).
+    pub meanwhile: usize,
+    pub on_cpu: [usize; 2],
 }
 
 impl Counts {
@@ -108,9 +111,11 @@ impl Counts {
             (&mut self.hits, o.hits),
             (&mut self.drawn, o.drawn),
             (&mut self.all, o.all),
+            (&mut self.meanwhile, o.meanwhile),
         ] {
             *x += y;
         }
+        (0..2).for_each(|i| self.on_cpu[i] += o.on_cpu[i]);
         for (x, y) in [(&mut self.keeps, o.keeps), (&mut self.best_keeps, o.best_keeps), (&mut self.all_s, o.all_s)] {
             *x += y;
         }
@@ -627,11 +632,11 @@ mod tests {
 
     #[test]
     fn counts_add_up() {
-        let c = Counts { windows: 1, tokens: 2, drafts: 3, accepted: 4, guesses: 5, hits: 6, drawn: 7, keeps: 0.5, best_keeps: 0.25, all: 8, all_s: 1.5 };
+        let c = Counts { windows: 1, tokens: 2, drafts: 3, accepted: 4, guesses: 5, hits: 6, drawn: 7, keeps: 0.5, best_keeps: 0.25, all: 8, all_s: 1.5, meanwhile: 9, on_cpu: [10, 11] };
         let mut sum = Counts::default();
         sum.add(&c);
         assert_eq!(sum, c);
         sum.add(&c);
-        assert_eq!(sum, Counts { windows: 2, tokens: 4, drafts: 6, accepted: 8, guesses: 10, hits: 12, drawn: 14, keeps: 1.0, best_keeps: 0.5, all: 16, all_s: 3.0 });
+        assert_eq!(sum, Counts { windows: 2, tokens: 4, drafts: 6, accepted: 8, guesses: 10, hits: 12, drawn: 14, keeps: 1.0, best_keeps: 0.5, all: 16, all_s: 3.0, meanwhile: 18, on_cpu: [20, 22] });
     }
 }

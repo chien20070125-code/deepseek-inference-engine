@@ -51,6 +51,7 @@ struct Tally {
     reused: u64,
     prompt: u64,
     windows: usize,
+    gave_way: usize,
 }
 
 fn run_seed(seed: u64, clean: bool, t: &mut Tally) {
@@ -64,11 +65,12 @@ fn run_seed(seed: u64, clean: bool, t: &mut Tally) {
         steps: pick(rng, &[0, 1, 3, 12]),
         quick: pick(rng, &[0, 2, 9, 40]),
         anew: pick(rng, &[false, true]),
+        one_block: pick(rng, &[false, true]),
         seed,
         ..Default::default()
     };
     let (faults, seats) = (fake.fail > 0.0, fake.seats);
-    let cfg = Config { queue: below(rng, 7), share: pick(rng, &[0.0, 1.0]), turn: pick(rng, &[Duration::ZERO, Duration::from_micros(200), Duration::from_secs(9)]), linger: Duration::from_secs(3600), ..Default::default() };
+    let cfg = Config { queue: below(rng, 7), share: pick(rng, &[0.0, 1.0]), turn: pick(rng, &[Duration::ZERO, Duration::from_micros(200), Duration::from_secs(9)]), linger: Duration::from_secs(3600), hold: pick(rng, &[Duration::ZERO, Duration::from_micros(300), Duration::from_secs(9)]), ..Default::default() };
     let queue = cfg.queue;
     let mut core = Core::new(Fake::new(fake), cfg);
     let mut talks: Vec<Vec<u32>> = Vec::new();
@@ -91,7 +93,7 @@ fn run_seed(seed: u64, clean: bool, t: &mut Tally) {
             if prompt.len() >= context && chance(rng, 0.9) {
                 prompt.drain(..prompt.len() - (1 + below(rng, context - 1)));
             }
-            let mut j = job(prompt.iter().copied(), pick(rng, &[0, 1, 2, 5, 12, 30, 60]));
+            let mut j = job(prompt.iter().copied(), pick(rng, &[0, 1, 2, 5, 12, 30, 60, 130]));
             if chance(rng, 0.5) {
                 j.sampling = SamplerConfig { temperature: 0.8, top_k: 6, repeat_penalty: 1.1, seed: below(rng, 3) as u64, ..Default::default() };
             }
@@ -163,6 +165,7 @@ fn run_seed(seed: u64, clean: bool, t: &mut Tally) {
                 Event::Done { reason: r, stats } => {
                     t.reused += stats.reused as u64;
                     t.prompt += stats.prompt as u64;
+                    t.gave_way += stats.gave_way as usize;
                     assert!(stats.reused < stats.prompt && stats.prompt as usize == c.prompt.len());
                     match (r, c.ended) {
                         (DoneReason::Cancelled, _) => {
@@ -210,7 +213,7 @@ fn every_job_gets_its_own_text() {
     let mut t = Tally::default();
     (0..seeds()).for_each(|s| run_seed(s, false, &mut t));
     println!("{t:?}");
-    assert!([t.stop, t.max, t.full, t.cancel, t.dropped, t.end, t.force, t.revived, t.failed, t.busy].iter().all(|&n| n > 0), "{t:?}");
+    assert!([t.stop, t.max, t.full, t.cancel, t.dropped, t.end, t.force, t.revived, t.failed, t.busy, t.gave_way].iter().all(|&n| n > 0), "{t:?}");
 }
 
 #[test]

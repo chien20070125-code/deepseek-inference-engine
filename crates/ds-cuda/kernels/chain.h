@@ -2,7 +2,7 @@
 // model's real shapes, random valid weights, and a synthetic KV memory.
 //
 // TIMING STAND-INS: these kernels do the real amount of work on the real sizes, but there is no CPU reference of the
-// whole layer yet. Some steps follow ARCH exactly (checked by tests/chain.rs against CPU code), others approximate it
+// whole layer yet. Some steps follow the model's definition exactly (checked by tests/chain.rs against CPU code), others approximate it
 // ("exact / approximate": kernels/chain.cu). Do not use them for model output.
 #pragma once
 #include <stdint.h>
@@ -61,7 +61,7 @@ int32_t dsc_chain_launch_cost(int32_t n, int32_t mode, int32_t iters, double* ou
 // Out: mix_out t x 24 (pre | post | comb), xm t x 5120 (un-normalised mix), rx t (rms factor).
 int32_t dsc_chain_test_hc(int32_t t, float* h, const float* y, const float* pmix, const float* fn, const float* scale,
                           const float* base, float* mix_out, float* xm, float* rx);
-// Router: x = xm * rx * norm; logits = Wg x (Wg 384 x 5120); picks / weights per ARCH 2.3. Out: xn t x 5120, picks t x 6, w t x 6.
+// Router: x = xm * rx * norm; logits = Wg x (Wg 384 x 5120); picks / weights by the model's definition. Out: xn t x 5120, picks t x 6, w t x 6.
 int32_t dsc_chain_test_router(int32_t t, const float* xm, const float* rx, const float* norm, const float* wg,
                               const float* bias, float* xn, int32_t* picks, float* w);
 // SwiGLU with clamp 10 on n values: h = silu(min(g, 10)) * clamp(u, -10, 10).

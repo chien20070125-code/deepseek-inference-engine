@@ -1,4 +1,4 @@
-//! The real model headers against the design's numbers. Those on real headers are ignored
+//! The real model headers against expected numbers. Those on real headers are ignored
 //! unless asked for; then they fail, not skip, when a model folder is missing. A tiny written GGUF covers the identity without the models.
 
 use ds_plan::{place, Hardware, ModelFacts, ModelFiles, Params, Placement, Ranking, UseCounts, MIB};

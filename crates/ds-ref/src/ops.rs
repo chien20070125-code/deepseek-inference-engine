@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn yarn_ramp() {
-        // comp table: low 15, high 25 (ARCH 3.2); below low the frequency is divided by 16, above high unchanged
+        // comp table: low 15, high 25; below low the frequency is divided by 16, above high unchanged
         let plain = rope_freqs(64, 0, 160000.0, 16.0, 32.0, 1.0);
         let y = rope_freqs(64, 65536, 160000.0, 16.0, 32.0, 1.0);
         assert!((y[0] - plain[0]).abs() < 1e-9); // i = 0 < low: ramp 0 -> unchanged? see below

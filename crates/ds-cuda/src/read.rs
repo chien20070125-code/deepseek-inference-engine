@@ -141,7 +141,7 @@ extern "C" {
     fn cudaMemcpyAsync(dst: *mut c_void, src: *const c_void, n: usize, kind: i32, stream: *mut c_void) -> i32;
 }
 
-/// Candidate blocks (ARCH 3.5): layer 20 makes them, the later index sources obey them.
+/// Candidate blocks: layer 20 makes them, the later index sources obey them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cand {
     None = 0,

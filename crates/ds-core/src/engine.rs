@@ -84,6 +84,12 @@ pub struct JobStats {
     /// Draft tokens checked, and accepted.
     pub drafted: u32,
     pub accepted: u32,
+    /// Windows checked for it, windows run meanwhile for all replies, and the experts that the CPUs computed for those: on this PC, and on the other one.
+    pub windows: u32,
+    pub meanwhile: u32,
+    pub on_cpu: [u32; 2],
+    /// The read of its prompt was given up for another one, and begun anew later.
+    pub gave_way: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -1,5 +1,5 @@
 //! the compressor / indexer kernels (kernels/comp.cu) against the CPU reference's own functions (ds_ref::ops, ds_ref::mat),
-//! on random weights and inputs. No model needed; GPU tests, run them under the lock (gpulock.sh).
+//! on random weights and inputs. No model needed; GPU tests: run them with nothing else on the GPU.
 //!
 //! `RefLayer::step` follows ds-ref model.rs attention() / indexer() line by line, with the state of one layer. The sizes that a
 //! real prompt cannot reach on the CPU (top-k 512 of more than 16,384 rows, 2048 candidate blocks of 8) are tested here; the
@@ -95,6 +95,23 @@ fn select_is_topk_sorted() {
             let holes: Vec<f32> = (0..n).map(|_| match r.next() % 4 { 0 => f32::NEG_INFINITY, 1 => f32::NAN, _ => r.normal() }).collect();
             let equal = vec![0.25f32; n];
             check_select(&[(plain, k), (ties, k), (holes, k), (equal, k)], "random");
+        }
+    }
+    // more than one block holds: the groups' largest values decide first which ones to look at
+    for n in [20_479usize, 20_480, 20_481, 20_513, 65_537, 300_000] {
+        for k in [1usize, 512, 513, 2048] {
+            let plain = r.vec(n, 3.0);
+            let ties: Vec<f32> = (0..n).map(|_| (r.next() % 40) as f32).collect();
+            let few_ties: Vec<f32> = (0..n).map(|_| (r.next() % 9000) as f32 - 4000.0).collect();
+            let holes: Vec<f32> = (0..n).map(|_| match r.next() % 64 { 0 => r.normal(), 1 => f32::NAN, _ => f32::NEG_INFINITY }).collect();
+            check_select(&[(plain, k), (ties, k), (few_ties, k), (holes, k)], "long");
+            let rising: Vec<f32> = (0..n).map(|i| i as f32 - 100.0).collect();
+            let falling: Vec<f32> = (0..n).map(|i| -(i as f32) * 1e-3).collect();
+            let mut lone = vec![f32::NEG_INFINITY; n];
+            (0..k / 2).for_each(|i| lone[i * 7] = -1.0 - i as f32);
+            let mut far = r.vec(n, 1e-6);
+            far[n / 2] = 1e30;
+            check_select(&[(rising, k), (falling, k), (lone, k), (far, k)], "long, in order");
         }
     }
     let odd = vec![f32::INFINITY, f32::MAX, f32::MIN, f32::MIN_POSITIVE, 1e-45, -1e-45, 0.0, -0.0, f32::NEG_INFINITY, f32::NAN];
@@ -401,4 +418,111 @@ fn bad_calls_are_refused() {
     c.topk = 513;
     let big = RefLayer { cfg: c, w: a.w.clone(), ins: Vec::new(), rows: Vec::new(), keys: Vec::new() }.gpu(&store, &sel);
     assert!(big.step(&x, &q, 1, 0).is_err(), "top-k over 512");
+}
+
+/// Random index keys for compressed rows 0 .. n of the seat whose rows begin at `at`.
+fn random_keys(store: &KvSource, at: usize, n: usize, seed: u64) {
+    const PART: usize = 8192;
+    let parts: Vec<Vec<f32>> = std::thread::scope(|s| {
+        let made: Vec<_> = (0..16)
+            .map(|w| {
+                s.spawn(move || {
+                    let one = |i: usize| {
+                        let mut r = Rng(seed + i as u64);
+                        (0..PART.min(n - i * PART)).flat_map(|_| { let mut k = r.vec(KEY, 1.0); ops::fp4_round_pow2(&mut k); k }).collect::<Vec<f32>>()
+                    };
+                    (w..n.div_ceil(PART)).step_by(16).map(|i| (i, one(i))).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut v: Vec<_> = made.into_iter().flat_map(|h| h.join().unwrap()).collect();
+        v.sort_by_key(|p| p.0);
+        v.into_iter().map(|p| p.1).collect()
+    });
+    parts.iter().enumerate().for_each(|(i, p)| store.put_keys(at + i * PART, p).unwrap());
+}
+
+/// Behind long contexts, where the CPU reference takes too long: the fast step chooses what the simple one does, whose kernels are others all the way, for
+/// rows of one and of two conversations of different lengths in a window.
+#[test]
+fn long_contexts_choose_as_the_simple_step_does() {
+    let mut r = Rng(9);
+    let rows = 400_016usize;
+    for (ratio, cand) in [(2, CandRole::None), (1, CandRole::Make)] {
+        let a = RefLayer::new(cfg(ratio, cand, 512, 2048), &mut r);
+        let (store, sel) = (KvSource::with_seats(rows, 2).unwrap(), Selection::new(rows.div_ceil(8)).unwrap());
+        random_keys(&store, 0, rows, 1000);
+        random_keys(&store, rows, rows, 2000);
+        let g = a.gpu(&store, &sel);
+        let (x, qr) = (DevBuf::from_slice(&r.vec(8 * 5120, 1.0)).unwrap(), DevBuf::from_slice(&r.vec(8 * 1280, 1.0)).unwrap());
+        // compressed rows of the conversation in seat 0 and in seat 1, rows of the window for each
+        let windows = [(400_000, 0, 1, 0), (400_000, 0, 8, 0), (20_480, 0, 3, 0), (20_490, 0, 2, 0), (163_840, 0, 2, 0), (163_850, 0, 4, 0), (300_001, 90, 3, 2), (100, 262_144, 1, 4), (65_536, 399_990, 2, 6), (510, 20_481, 4, 4)];
+        let (mut other, mut all) = (0usize, 0usize);
+        for (n0, n1, t0, t1) in windows {
+            let runs: Vec<(usize, usize, usize)> = [(0, n0 * ratio, t0), (1, n1 * ratio, t1)].into_iter().filter(|x| x.2 > 0).collect();
+            let (w, t) = (Row::seats(&runs).unwrap(), t0 + t1);
+            let run = |fast: bool| {
+                g.poison_values().unwrap();
+                sel.reset().unwrap();
+                g.step_rows(&x, &qr, &w[..t], fast).unwrap();
+                (0..t)
+                    .map(|i| {
+                        let n = (w[i].pos as usize + 1) / ratio;
+                        let nb = if cand == CandRole::Make && n.div_ceil(8) > 2048 { n.div_ceil(8) } else { 0 };
+                        let score = if n > 512 { g.scores(i, w[i].pos as usize, fast).unwrap() } else { Vec::new() };
+                        let list = if fast && nb > 0 { sel.blocks(i).unwrap() } else { Vec::new() };
+                        (sel.rows(i).unwrap().to_vec(), sel.cand(i, nb).unwrap(), list, score)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for (i, (f, s)) in run(true).iter().zip(&run(false)).enumerate() {
+                let what = format!("ratio {ratio}, {n0} and {n1} compressed rows, row {i} of {t0} + {t1}");
+                assert_eq!(f.0, s.0, "{what}: chosen rows");
+                assert_eq!(f.1, s.1, "{what}: candidate blocks");
+                if !f.1.is_empty() {
+                    let list: Vec<i32> = (0..f.1.len()).filter(|&b| f.1[b] == 1).map(|b| b as i32).collect();
+                    assert_eq!(f.2, list, "{what}: list of the candidate blocks");
+                    assert_eq!(list.len(), 2048, "{what}: number of candidate blocks");
+                }
+                assert!(rel(&f.3, &s.3) <= 1e-6, "{what}: scores {:.2e}", rel(&f.3, &s.3));
+                other += f.3.iter().zip(&s.3).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+                all += f.3.len();
+            }
+        }
+        println!("ratio {ratio}: {other} of {all} scores differ in a last bit");
+    }
+}
+
+/// Time of the fast step of the sources that score every compressed row, behind long contexts (us, the least and the median of 80, with the wait for the end and
+/// the scratch memory). DSRS_TOKENS: other lengths.
+#[test]
+#[ignore = "times; run it alone with -- --ignored"]
+fn times_behind_long_contexts() {
+    let tokens: Vec<usize> = std::env::var("DSRS_TOKENS").map_or(vec![4096, 32_768, 131_072, 262_144, 524_288, 1_048_000], |s| s.split(',').map(|x| x.parse().unwrap()).collect());
+    let mut r = Rng(5);
+    for (ratio, cand) in [(2, CandRole::None), (1, CandRole::Make)] {
+        let max = tokens.iter().max().unwrap() / ratio + 16;
+        let a = RefLayer::new(cfg(ratio, cand, 512, 2048), &mut r);
+        let (store, sel) = (KvSource::new(max).unwrap(), Selection::new(max.div_ceil(8)).unwrap());
+        let g = a.gpu(&store, &sel);
+        random_keys(&store, 0, max, 3000);
+        let (x, qr) = (DevBuf::from_slice(&r.vec(8 * 5120, 1.0)).unwrap(), DevBuf::from_slice(&r.vec(8 * 1280, 1.0)).unwrap());
+        for &n in &tokens {
+            let us: Vec<String> = [1, 2, 3, 4, 8]
+                .iter()
+                .map(|&t| {
+                    let mut v: Vec<f64> = (0..80)
+                        .map(|_| {
+                            let t0 = std::time::Instant::now();
+                            step(&g, &x, &qr, t, n - 8, true);
+                            t0.elapsed().as_secs_f64() * 1e6
+                        })
+                        .collect();
+                    v.sort_by(f64::total_cmp);
+                    format!("T {t}: {:.0} {:.0}", v[0], v[40])
+                })
+                .collect();
+            println!("TIMES ratio {ratio}, {n} tokens = {} rows | {}", n / ratio, us.join(" | "));
+        }
+    }
 }
