@@ -175,7 +175,7 @@ Every column was measured. The author owns only the hardware of the last column 
 
 **With an RTX 5090**
 
-|  | 5090<br>64 GB of RAM | 5090<br>128 GB of RAM | two PCs<br>5090, 64 GB<br>5070 Ti, 64 GB | the author's two PCs<br>5090, 128 GB<br>5080 + 5070 Ti, 64 GB |
+|  | 5090<br>64 GB of RAM | 5090<br>128 GB of RAM | two PCs<br>5090, 64 GB<br>5070 Ti, 64 GB | two PCs<br>5090, 128 GB<br>5080 + 5070 Ti, 64 GB |
 |---|---:|---:|---:|---:|
 | experts in VRAM | 21 GB (16%) | 21 GB (16%) | 26 GB (20%) | 40 GB (30%) |
 | experts in RAM | 48 GB (36%) | 104 GB (79%) | 96 GB (73%) | 111 GB (84%) |
@@ -186,7 +186,7 @@ Every column was measured. The author owns only the hardware of the last column 
 | prefill<br>of 9,300 tokens | **710 tok/s** (−84%) | **1,900 tok/s** (−58%) | **2,800 tok/s** (−38%) | **4,500 tok/s** |
 | first token of a short question | 1.2 s | 0.4 s | 0.3 s | 0.2 s |
 
-- In the four rows of speeds the percentages are the difference from the author's own set-up, in the first three rows shares of all experts (132 GB). Every column adds up to more than 132 GB, the author's most of all, because some experts are held both in VRAM and in RAM.
+- In the four rows of speeds the percentages are the difference from the author's own set-up (the last column of the second table), in the first three rows shares of all experts (132 GB). Every column adds up to more than 132 GB, the last one most of all, because some experts are held both in VRAM and in RAM.
 - A new conversation, one user, with `--route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --read-bytes --dense`; `--draft --draft-temp 0.8` on the set-ups with two PCs only.
 - Each speed of writing is the average of 2 to 12 replies of up to 300 tokens (32 to 48 for the author's set-up); from one question to another it varies by 10 to 20%. Prefill was measured once.
 
