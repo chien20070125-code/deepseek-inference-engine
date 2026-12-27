@@ -52,6 +52,10 @@ pub struct Rules {
     pub answer_room: bool,
     /// For every level; with [`LoopMode::Off`] only `Max` looks for loops.
     pub loop_mode: LoopMode,
+    /// Thinking is a loop when this share of its last [`WINDOW`] words lies in passages that have been there. The Strata server
+    /// had 0.25: a mind that drafts a program again and again gets there without going round in circles (0.37 was measured
+    /// once, and the cut made the model lose its job); a circle goes to 1 within a window.
+    pub loop_share: f64,
     /// The same token this many times in a row ends the reply; 0 = off.
     pub repeat_stop: u32,
     /// The request declares tools: a DSML call is not counted as thinking or looked at for loops.
@@ -67,6 +71,7 @@ impl Default for Rules {
             small_cap: true,
             answer_room: true,
             loop_mode: LoopMode::Off,
+            loop_share: 0.6,
             repeat_stop: 256,
             tools: true,
         }
@@ -77,7 +82,6 @@ const ANSWER_ROOM_MIN_CAP: u32 = 1024;
 const SMALL_CAP_MIN: u32 = 48;
 const ANSWER_RESERVE_MIN: u32 = 512;
 const CHECK_EVERY: u32 = 512;
-const THINK_COVERAGE: f64 = 0.25;
 const THINK_WIDTH: usize = 12;
 const ANSWER_COVERAGE: f64 = 0.9;
 const ANSWER_WIDTH: usize = 48;
@@ -233,7 +237,7 @@ impl Watch {
         self.trim_hold();
         if self.mode != LoopMode::Off && in_thinking && !in_call && n >= self.next_check && look {
             self.next_check = n + CHECK_EVERY;
-            if self.thinking.periodic_tail() || self.thinking.coverage(THINK_WIDTH) >= THINK_COVERAGE {
+            if self.thinking.periodic_tail() || self.thinking.coverage(THINK_WIDTH) >= self.rules.loop_share {
                 if self.mode == LoopMode::Stop {
                     return self.end(n);
                 }

@@ -46,7 +46,7 @@ flowchart LR
   both PCs have a Core Ultra 7 270K Plus (24 cores).
   One PC is enough, and less hardware works too: see "On less hardware".
 - A folder with the GGUF files of the model: the shards `*-NNNNN-of-MMMMM.gguf`, `*DSpark.gguf` for `--draft`, and `mmproj*.gguf` for
-  `--pictures`. With two PCs, both need them. Development used a 40-block 1214 `IQ2_XXS` set; other quantisations may not load.
+  `--pictures`. With two PCs, both need them. Development used a 40-block 1214 `IQ2_XXS` set; other quantisations may not load, and the `IQ2_XS` set does not (its `Q3_K` and `IQ2_S` tensors are not supported).
 
 ## Build
 
@@ -140,8 +140,8 @@ Writing, tokens a second. Averages of 16 to 24 replies of 300 tokens each (12 be
 
 These are the speeds of version 0.0.4 (with `--draft-changes`, see "The author's own settings"). The same questions in a new conversation with 0.0.2: 174, 167 and 216 tok/s. From one question to another the speed varies by 10 to 20 %.
 
-With the two commands under "Run", which use no option that changes answers, version 0.0.2 writes (4 to 8 replies each; 0.0.4 was not measured this way): Chinese 134 tok/s, English 121 tok/s,
-code 144 tok/s; for each of two at once 111, 89 and 107 tok/s.
+With the two commands under "Run", which use no option that changes answers, version 0.0.4 writes (4 to 8 replies each): Chinese 161 tok/s, English 143 tok/s,
+code 173 tok/s.
 
 Reading a prompt (prefill), with the options of the writing table, ordinary text that was never read before. Averages of 3 to 5 runs of version 0.0.2 (0.0.4 reads 33,000 tokens at 5,400 tok/s, 217,000 and 426,000 at 6,900 to 7,000):
 
@@ -156,6 +156,22 @@ Reading a prompt (prefill), with the options of the writing table, ordinary text
 After a restart, the next turn of a conversation of 24,000 tokens has its first token after 0.27 s (from the second PC's disk).
 
 With `--route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --dense`, 400 questions of MMLU-Pro came out 85.5 % right (thinking on, one run, an earlier version). Version 0.0.4 with `--route-sub`, `--miss-skip` and its new kernels against the same without them: no measurable difference in the likelihood of 37,000 tokens of text (-0.002 +- 0.002 nats a token; Chinese, English and code alike).
+
+### At real work
+
+The model does whole jobs through DeepSeek Harness (an agent that reads and changes files and runs commands): firmware, power electronics, bug hunting, a web page, documents. Highest thinking level, the hardware above, version 0.0.4.
+
+| | both PCs |
+|---|---:|
+| one job at a time, 64,000 to 128,000 tokens in the conversation | 241 tok/s |
+| one job at a time, 128,000 to 256,000 tokens | 240 tok/s |
+| one job at a time, 256,000 to 310,000 tokens | 227 tok/s |
+| two jobs at once, each | about 190 tok/s |
+| first token of the next step (behind 64,000 tokens and more, median) | about 0.3 s |
+| 12 jobs, two at once: average time and length of one | 279 s, 47,500 tokens |
+| 12 jobs: solved | 12 |
+
+Speeds are those of writing, thinking included. Each job was done once and checked by a program written beforehand. Nothing was recording the screen and no game was running; with other programs on the graphics card it is slower, about 20 % in one case seen.
 
 ### On less hardware
 

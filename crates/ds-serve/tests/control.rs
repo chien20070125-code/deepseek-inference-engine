@@ -133,6 +133,7 @@ fn run_case(vocab: &[Vec<u8>], close: &[u32], line: &str) -> (String, String) {
         request_budget: (budget >= 0).then_some(budget as u32),
         tools: tools == 1,
         loop_mode: [LoopMode::Off, LoopMode::Stop, LoopMode::Wrap][mode as usize],
+        loop_share: 0.25, // the Strata server's
         answer_room: room == 1,
         ..Rules::default()
     };
@@ -322,4 +323,24 @@ fn the_cost_per_token_stays_flat() {
     blocks("stop strings", |_| {
         assert!(!stops.pass(vec![Piece::Text(word())]).1);
     });
+}
+
+/// Thinking that drafts the same passage again between new thoughts goes on; one that goes round in circles is closed.
+#[test]
+fn drafts_may_come_again_and_circles_are_closed() {
+    let new = || Watch::new(WatchCfg { effort: Effort::Max, close_thinking: vec![THINK_END], max_tokens: 400_000 });
+    let mut word = words(4);
+    let draft: Vec<String> = (0..700).map(|_| word()).collect();
+    let (mut watch, mut n) = (new(), 0);
+    for _ in 0..6 {
+        for w in (0..1300).map(|_| word()).collect::<Vec<_>>().iter().chain(&draft) {
+            n += 1;
+            assert_eq!(watch.token(n, n, w, true), Act::Go, "at word {n}: a third of the last words is a draft that has been there before");
+        }
+    }
+    let (mut watch, mut n) = (new(), 0);
+    while watch.token(n + 1, n, &draft[n as usize % 700], true) == Act::Go {
+        n += 1;
+        assert!(n < 700 * 2 + 2000 + 512, "a circle of 700 words is still going");
+    }
 }
