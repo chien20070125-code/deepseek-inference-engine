@@ -12,9 +12,9 @@ use std::arch::x86_64::*;
 pub struct Act {
     /// f32 values; `n` of them.
     pub x: *const f32,
-    /// q8: int8 values; `n`.
+    /// q8: int8 values; `n`. Fine: `n` numbers of 16 bits.
     pub q: *const i8,
-    /// q8: scale of each 256 values; `n / 256`.
+    /// q8, fine: scale of each 256 values; `n / 256`.
     pub qd: *const f32,
 }
 
@@ -337,6 +337,9 @@ pub enum Arith {
     Exact,
     /// Activations rounded to int8 with one scale per 256 values.
     Q8,
+    /// Activations rounded to 16 bits with one scale per 256 values: an expert's output is off by 1e-4 (8 bits: 2e-2), in two thirds to four fifths of the time of f32. A CPU
+    /// without the instructions (AVX-VNNI, GFNI) computes in f32.
+    Fine,
 }
 
 /// Instruction set of the kernels.

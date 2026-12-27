@@ -61,7 +61,9 @@ int32_t dsc_bench_membw(uint64_t bytes, int32_t variant, int32_t blocks_per_sm, 
 //  0..2: "lane8"  each lane decodes 8 values of a 256-block, a warp covers one block per step; R = 1, 2, 4 rows per warp
 //  3..5: "lane16" a half-warp per block (two blocks per step), each lane decodes values 8l.. and 128+8l..; R = 1, 2, 4
 //  6..8: "staged" the CTA copies its 8R rows to shared memory with 16-byte loads, then decodes as lane8; R = 1, 2, 4
-#define DSC_GEMV_VARIANTS 9
+//  9: "tensor" (Q5_K and Q4_K only, and what these get by default): x in whole numbers, products on the tensor cores
+#define DSC_GEMV_VARIANTS 10
+#define DSC_GEMV_TENSOR 9
 // One matrix-vector job: y[t][row] = sum_k W[row][k] * x[t][k], t < T.
 // W: rows x K, GGUF layout (row contiguous, blocks along the row). x: T x K f32. y: T x rows f32.
 typedef struct DscGemvJob {
@@ -78,9 +80,14 @@ int32_t dsc_gemv(int32_t fmt, int32_t variant, const DscGemvJob* jobs, int32_t n
 // The same with row t of a job's x at x + t * xs (a multiple of 4) and row t of its y at y + t * ys.
 int32_t dsc_gemv_at(int32_t fmt, int32_t variant, const DscGemvJob* jobs, int32_t njobs, int32_t rows, int32_t k,
                     int32_t t, int32_t xs, int32_t ys, void* stream);
+// The same, and with early != 0 the kernel may start while the one before it in the stream still runs, whose results it waits for before it reads x (pdl.h; only "tensor" does so).
+int32_t dsc_gemv_next(int32_t fmt, int32_t variant, const DscGemvJob* jobs, int32_t njobs, int32_t rows, int32_t k,
+                      int32_t t, int32_t xs, int32_t ys, int32_t early, void* stream);
 // dsc_gemv with the job array in DEVICE memory (written earlier in the same stream / graph). T = 1 or 2.
 int32_t dsc_gemv_dev(int32_t fmt, int32_t variant, const DscGemvJob* dev_jobs, int32_t njobs, int32_t rows, int32_t k,
                      int32_t t, void* stream);
+// The best variant without shared memory, for a product that runs beside other kernels (-1: the default is one).
+int32_t dsc_gemv_lanes(int32_t fmt, int32_t rows, int32_t k, int32_t t);
 // The variant dsc_gemv uses for variant < 0.
 int32_t dsc_gemv_pick(int32_t fmt, int32_t rows, int32_t k, int32_t t);
 // h[e][i] = silu(g[e][i]) * u[e][i], i < n; g of expert e at gu + 2*e*n, u at gu + (2*e+1)*n.

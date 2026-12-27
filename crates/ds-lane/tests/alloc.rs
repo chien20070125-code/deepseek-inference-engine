@@ -38,7 +38,7 @@ fn calls_do_not_allocate() {
         .map(|_| {
             let before = N.load(SeqCst);
             for i in 0..200 {
-                lane.run(&x, &picks, if i % 2 == 0 { Arith::Exact } else { Arith::Q8 }, &mut out).unwrap();
+                lane.run(&x, &picks, [Arith::Exact, Arith::Q8, Arith::Fine][i % 3], &mut out).unwrap();
                 if i % 20 == 0 {
                     std::thread::sleep(std::time::Duration::from_millis(1)); // past the spin time: parking too
                 }

@@ -14,6 +14,7 @@
 #[path = "layer_support/mod.rs"]
 mod layer_support;
 
+use layer_support::Kernels::{Fast, Once, Simple};
 use std::path::PathBuf;
 
 const TOL_H: f64 = 1e-3;
@@ -30,11 +31,11 @@ fn dump() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runs/layer/dump"))
 }
 
-/// With the simple kernels and with the fast ones.
+/// With the simple kernels, with the fast ones, and with those that read an expert once.
 fn check(layer: usize, t: usize) {
-    for fast in [false, true] {
-        let rep = layer_support::run_check(&gguf(), &dump(), layer, t, fast).unwrap_or_else(|e| panic!("layer {layer} T {t} fast {fast}: {e}"));
-        println!("layer {layer}, T = {t}, fast {fast}, {} positions\n{}", rep.positions, rep.text());
+    for k in [Simple, Fast, Once] {
+        let rep = layer_support::run_check(&gguf(), &dump(), layer, t, k).unwrap_or_else(|e| panic!("layer {layer} T {t} {k:?}: {e}"));
+        println!("layer {layer}, T = {t}, {k:?}, {} positions\n{}", rep.positions, rep.text());
         assert!(rep.positions >= 8, "fewer than 8 positions checked");
         assert!(rep.pick_diffs.is_empty(), "router picks differ at {} positions: {:?}", rep.pick_diffs.len(), rep.pick_diffs);
         let h = rep.step("h_out").unwrap();
@@ -76,9 +77,9 @@ fn layer1_engram_t2() {
 // Review additions -----------------------------------------------------------------------------------------------------
 
 fn repeat(layer: usize, t: usize) {
-    for fast in [false, true] {
-        let (calls, bad, graph) = layer_support::run_repeat(&gguf(), &dump(), layer, t, 30, fast).unwrap_or_else(|e| panic!("layer {layer} T {t} fast {fast}: {e}"));
-        println!("layer {layer}, T = {t}, fast {fast}: {calls} calls, {bad} buffers differed from the first run of their position, graph replay differs: {graph}");
+    for k in [Simple, Fast, Once] {
+        let (calls, bad, graph) = layer_support::run_repeat(&gguf(), &dump(), layer, t, 30, k).unwrap_or_else(|e| panic!("layer {layer} T {t} {k:?}: {e}"));
+        println!("layer {layer}, T = {t}, {k:?}: {calls} calls, {bad} buffers differed from the first run of their position, graph replay differs: {graph}");
         assert_eq!(bad, 0, "outputs differ between identical runs (race?)");
         assert!(!graph, "CUDA graph replay differs from the eager run");
     }

@@ -61,7 +61,6 @@ fn picks_give_way_or_are_left_out() {
     let model = gguf_dir();
     let dump = path("DSRS_LAYER_DUMP", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runs/layer/dump"));
     let mut alone = layer_support::setup(&model, &dump, 0).unwrap();
-    alone.gpu.set_fast(true).unwrap(); // as the stage does
     let s = layer_support::setup(&model, &dump, 0).unwrap();
     let bias: Vec<f32> = {
         let t = s.set.require_tensor("blk.0.exp_probs_b.bias").unwrap();
@@ -81,12 +80,13 @@ fn picks_give_way_or_are_left_out() {
     st.set_table(&table).unwrap();
 
     let n = dump.positions;
-    for (rho, skip) in [(0.0, 0.0), (0.9, 0.16), (0.7, 0.0), (0.0, 0.16), (0.01, 0.0), (0.0, 1.0)] {
-        st.sub = Sub { rho, skip, ..Sub::default() };
+    for (rho, skip, once) in [(0.0, 0.0), (0.9, 0.16), (0.7, 0.0), (0.0, 0.16), (0.01, 0.0), (0.0, 1.0)].into_iter().flat_map(|(a, b)| [(a, b, false), (a, b, true)]) {
+        st.sub = Sub { rho, skip, once, ..Sub::default() };
+        alone.gpu.set_fast(true, once).unwrap(); // as the stage does
         let mut sum = WindowTime::default();
         for t in [1, 2, 5] {
             for p0 in (0..=n - t).step_by(t) {
-                let what = format!("rho {rho}, skip {skip}, {t} rows at {p0}");
+                let what = format!("rho {rho}, skip {skip}, once {once}, {t} rows at {p0}");
                 let rec = |name: &str, len: usize| (p0..p0 + t).flat_map(|p| dump.rec(name, p, len).unwrap()).collect::<Vec<f32>>();
                 let (h, pre) = (rec("h_in", HC * D), rec("pre_in", HC));
                 let (mut picks, mut time, mut asked) = (Vec::new(), WindowTime::default(), None);
@@ -162,7 +162,7 @@ fn picks_give_way_or_are_left_out() {
                 }
             }
         }
-        println!("rho {rho}, skip {skip}: {} for the host, {} gave way, {} left out", sum.misses, sum.replaced, sum.left_out);
+        println!("rho {rho}, skip {skip}, once {once}: {} for the host, {} gave way, {} left out", sum.misses, sum.replaced, sum.left_out);
         assert!((sum.replaced > 0) == (rho > 0.0) && (sum.left_out > 0) == (skip > 0.0), "the cases must occur");
         assert!(if skip == 1.0 { sum.misses == 0 } else { sum.misses > 0 || rho == 0.01 }, "misses");
     }
@@ -218,7 +218,8 @@ fn two_halves_are_the_whole() {
         let (mut a, _) = stage(half(&sa), sa.clone(), Some(ea));
         let mut first: std::collections::HashMap<(usize, usize), Vec<f32>> = Default::default();
         let (mut worst, mut runs, mut asked) = (0f64, 0, 0);
-        for (kind, sub) in [Sub::default(), Sub { rho: 0.9, skip: 0.16, ..Sub::default() }].into_iter().enumerate() {
+        let once = Sub { once: true, ..Sub::default() };
+        for (kind, sub) in [Sub::default(), Sub { rho: 0.9, skip: 0.16, ..Sub::default() }, once, Sub { rho: 0.9, skip: 0.16, ..once }].into_iter().enumerate() {
             (one.sub, a.sub) = (sub, sub);
             for t in [1, 2, 5, 8, 3, 4, 7, 1] {
                 for p0 in (0..=dm.positions - t).step_by(t) {
@@ -293,7 +294,7 @@ fn streams(st: &StageGpu, t: usize) -> Vec<f32> {
 fn windows_repeat_bit_for_bit() {
     let model = gguf_dir();
     let dump_dir = path("DSRS_LAYER_DUMP", concat!(env!("CARGO_MANIFEST_DIR"), "/../../runs/layer/dump"));
-    let rounds = std::env::var("DSRS_ROUNDS").map_or(60, |v| v.parse().unwrap());
+    let rounds: usize = std::env::var("DSRS_ROUNDS").map_or(60, |v| v.parse().unwrap());
     let s = layer_support::setup(&model, &dump_dir, 0).unwrap();
     let (mut blobs, mut table, mut at) = (Vec::new(), vec![std::ptr::null(); NEXPERTS], BlobAt::default());
     for e in (0..NEXPERTS).filter(|e| e % 3 != 0) {
@@ -309,10 +310,12 @@ fn windows_repeat_bit_for_bit() {
         st.set_table(&table).unwrap();
         st
     });
-    let mut first: std::collections::HashMap<(usize, usize), (usize, Vec<f32>)> = Default::default(); // (position, answer): rows of that window, result
+    let mut first: std::collections::HashMap<(usize, usize, bool), (usize, Vec<f32>)> = Default::default(); // (position, answer, once): rows of that window, result
     let (mut runs, mut asked) = (0, 0);
     let mut bad: Vec<String> = Vec::new();
     for round in 0..rounds {
+        let once = round * 2 >= rounds;
+        stages.iter_mut().for_each(|s| s.sub.once = once);
         for t in [2, 1, 5, 8, 3, 4, 7] {
             for p0 in (0..=dump.positions - t).step_by(t) {
                 let rec = |name: &str, len: usize| (p0..p0 + t).flat_map(|p| dump.rec(name, p, len).unwrap()).collect::<Vec<f32>>();
@@ -342,7 +345,7 @@ fn windows_repeat_bit_for_bit() {
                 }
                 for r in 0..t {
                     let now = [&hout[r * HC * D..][..HC * D], &out.pre[r * HC..][..HC]].concat();
-                    let (rows, was) = first.entry((p0 + r, kind)).or_insert_with(|| (t, now.clone()));
+                    let (rows, was) = first.entry((p0 + r, kind, once)).or_insert_with(|| (t, now.clone()));
                     let d: Vec<usize> = (0..now.len()).filter(|&i| now[i].to_bits() != was[i].to_bits()).collect();
                     if !d.is_empty() {
                         bad.push(format!("round {round}, position {}, answer {kind}: {} values are others in a window of {t} rows than in one of {rows} (first {})", p0 + r, d.len(), d[0]));
@@ -754,6 +757,7 @@ fn experts_come(second: Option<i32>) {
     let (mut lot, mut sent) = (Lot(5), 0u32);
     let (mut runs, mut skipped, mut arrived, mut compared, mut guessed, mut bad) = (0, 0, 0, 0, 0, Vec::new());
     for round in 0..rounds {
+        cards.iter_mut().for_each(|c| c.st.sub.once = round % 2 == 1);
         for t in [1, 2, 1, 3, 8, 1] {
             for p0 in (0..=s.dump.positions - t).step_by(t) {
                 let what = format!("round {round}, {t} rows at {p0}");

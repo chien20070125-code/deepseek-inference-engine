@@ -1,22 +1,26 @@
-//! Frame format: 24-byte header, payload, 8-byte tag.
+//! Frame format: 24-byte header, payload, 16-byte tag.
 //!
 //! ```text
 //! header (24 B, little endian): type u16 | flags u16 | conversation u32 | seq u64 | length u32 | aux u32
 //! payload (length bytes)
-//! tag (8 B): SipHash-2-4 over  frame counter u64 || header || payload
+//! tag (16 B): AES-128-GMAC over  header || payload, the frame's number as its nonce
 //! ```
 //! `aux` (a field once reserved): how many bytes of the message come after this frame's.
-//! Before the handshake has finished the tag is keyed with zero and counter 0
-//! (a plain checksum); afterwards each direction has its own 16-byte key derived
-//! from the pre-shared key and both nonces, and an implicit frame counter that
-//! is part of the tag input (no replay, no reorder, no frame dropped inside one
-//! connection without the tag failing).
+//! Before the handshake has finished the tag is a plain checksum of 8 bytes (SipHash-2-4 with a zero key: the same in every version, so that peers of
+//! two versions can tell each other); afterwards each direction of a connection has its own 16-byte key derived from the pre-shared key and both
+//! nonces, and an implicit frame counter that is the nonce of the tag (no replay, no reorder, no frame dropped inside one connection without the
+//! tag failing). A nonce never comes twice under a key: the counter starts with the key, goes up with every frame, and a frame of another
+//! direction or connection has another key.
 
+use crate::gmac::{Gmac, Sum};
+use crate::sha256::ct_eq;
 use crate::siphash::Sip24;
 use std::io::{self, Read, Write};
 
 pub const HDR: usize = 24;
-pub const TAG: usize = 8;
+pub const TAG: usize = 16;
+/// ... of a frame of the handshake
+const PLAIN_TAG: usize = 8;
 
 // frame types
 pub const T_HELLO: u16 = 1;
@@ -28,6 +32,8 @@ pub const T_PING: u16 = 10;
 pub const T_PONG: u16 = 11;
 pub const T_ACK: u16 = 12;
 pub const T_BYE: u16 = 13;
+/// keeps the way warm, see [`crate::LinkConfig::warm`]; with [`F_LAST`]: the answer to one
+pub const T_WARM: u16 = 14;
 pub const T_RUN: u16 = 20;
 pub const T_RUN_OK: u16 = 21;
 pub const T_DISCARD: u16 = 22;
@@ -107,29 +113,62 @@ impl std::fmt::Display for WireError {
 
 /// Per-direction tag state.
 #[derive(Clone)]
-pub struct Tagger {
-    key: [u8; 16],
-    keyed: bool,
-    counter: u64,
+pub struct Tagger(Tags);
+
+#[derive(Clone)]
+enum Tags {
+    Plain,
+    Keyed { mac: Box<Gmac>, counter: u64 },
+}
+
+/// What has been summed up of a frame.
+enum Part {
+    Plain(Sip24),
+    Keyed(Sum),
 }
 
 impl Tagger {
-    /// Handshake phase: zero key, counter fixed at 0.
+    /// Handshake phase: a checksum.
     pub fn plain() -> Tagger {
-        Tagger { key: [0; 16], keyed: false, counter: 0 }
+        Tagger(Tags::Plain)
     }
     pub fn keyed(key: [u8; 16]) -> Tagger {
-        Tagger { key, keyed: true, counter: 0 }
+        Tagger(Tags::Keyed { mac: Box::new(Gmac::new(&key)), counter: 0 })
     }
-    fn tag(&mut self, hdr: &[u8; HDR], payload: &[u8]) -> u64 {
-        let mut s = Sip24::new(&self.key);
-        s.write(&self.counter.to_le_bytes());
-        s.write(hdr);
-        s.write(payload);
-        if self.keyed {
-            self.counter += 1;
+    /// Bytes of a tag.
+    fn bytes(&self) -> usize {
+        if matches!(self.0, Tags::Plain) { PLAIN_TAG } else { TAG }
+    }
+    fn begin(&self, hdr: &[u8; HDR]) -> Part {
+        let mut p = match self.0 {
+            Tags::Plain => {
+                let mut s = Sip24::new(&[0; 16]);
+                s.write(&[0; 8]);
+                Part::Plain(s)
+            }
+            Tags::Keyed { .. } => Part::Keyed(Sum::default()),
+        };
+        self.add(&mut p, hdr);
+        p
+    }
+    fn add(&self, p: &mut Part, d: &[u8]) {
+        match (p, &self.0) {
+            (Part::Plain(s), _) => s.write(d),
+            (Part::Keyed(s), Tags::Keyed { mac, .. }) => mac.add(s, d),
+            _ => unreachable!("a part of another tagger"),
         }
-        s.finish()
+    }
+    /// The tag of the frame that has been summed up; the next frame has the next number. Only the first `bytes()` of it count.
+    fn end(&mut self, p: Part) -> [u8; TAG] {
+        match (p, &mut self.0) {
+            (Part::Keyed(s), Tags::Keyed { mac, counter }) => {
+                let t = mac.tag(s, *counter);
+                *counter = counter.checked_add(1).expect("a connection of 2^64 frames");
+                t
+            }
+            (Part::Plain(s), _) => (s.finish() as u128).to_le_bytes(),
+            _ => unreachable!("a part of another tagger"),
+        }
     }
 }
 
@@ -164,15 +203,18 @@ pub fn write_frame<W: Write>(
 ) -> io::Result<()> {
     debug_assert_eq!(hdr.len as usize, payload.len());
     let hb = hdr.to_bytes();
-    let tag = t.tag(&hb, payload).to_le_bytes();
+    let mut sum = t.begin(&hb);
+    t.add(&mut sum, payload);
+    let (n, tag) = (t.bytes(), t.end(sum));
+    let tag = &tag[..n];
     if payload.len() <= 4096 {
         scratch.clear();
         scratch.extend_from_slice(&hb);
         scratch.extend_from_slice(payload);
-        scratch.extend_from_slice(&tag);
+        scratch.extend_from_slice(tag);
         w.write_all(scratch)
     } else {
-        write_three(w, [&hb, payload, &tag])
+        write_three(w, [&hb, payload, tag])
     }
 }
 
@@ -187,14 +229,25 @@ pub fn read_header<R: Read>(r: &mut R, max_payload: usize) -> Result<Header, Wir
     Ok(hdr)
 }
 
-/// Read the payload of the frame with this header behind what `to` holds, and verify the frame.
+/// Read the payload of the frame with this header behind what `to` holds, and verify the frame. It is summed up piece by piece while it comes in.
 pub fn read_rest<R: Read>(r: &mut R, t: &mut Tagger, hdr: &Header, to: &mut Vec<u8>) -> Result<(), WireError> {
-    let at = to.len();
+    let mut at = to.len();
     to.resize(at + hdr.len as usize, 0);
-    r.read_exact(&mut to[at..])?;
-    let mut tag = [0u8; TAG];
-    r.read_exact(&mut tag)?;
-    if t.tag(&hdr.to_bytes(), &to[at..]) != u64::from_le_bytes(tag) {
+    let mut sum = t.begin(&hdr.to_bytes());
+    while at < to.len() {
+        match r.read(&mut to[at..]) {
+            Ok(0) => return Err(WireError::Io(io::ErrorKind::UnexpectedEof.into())),
+            Ok(n) => {
+                t.add(&mut sum, &to[at..at + n]);
+                at += n;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let (mut tag, n) = ([0u8; TAG], t.bytes());
+    r.read_exact(&mut tag[..n])?;
+    if !ct_eq(&t.end(sum)[..n], &tag[..n]) {
         return Err(WireError::BadTag);
     }
     Ok(())

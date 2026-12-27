@@ -5,7 +5,7 @@
 //! the layers, a slot has a half on each: one half of the expert's hidden units, as the cards compute them (ds_cuda::layer::Share).
 //!
 //! While a window runs, every layer also tells which experts the layer after the next one will probably pick (ds_cuda::stage::Picked). Those
-//! that are not in VRAM and can still come in time are copied into slots that are kept free for them.
+//! that are not in VRAM and can still come in time are copied into slots that are kept free for them. Of the others the CPU's threads fetch the likeliest into their caches.
 //!
 //! What a running graph uses stays as it is, by three rules. An expert loses its slot only between two windows, and the next graph drops its address before its first
 //! layer. While a graph runs, copies go only into slots that were free when it began, which its table does not name. A host copy is overwritten only after its expert
@@ -14,7 +14,7 @@
 use ds_cuda::layer::Share;
 use ds_cuda::read_moe::ExpertPtrs;
 use ds_cuda::layer::TMAX;
-use ds_cuda::stage::{set_device, BlobAt, Feed, Miss, Mover, Picked, WindowTime, AHEAD, KE, NEXPERTS};
+use ds_cuda::stage::{set_device, BlobAt, Feed, Miss, Mover, Picked, Sub, WindowTime, AHEAD, KE, NEXPERTS};
 use ds_cuda::{DevBuf, HostBuf};
 use ds_lane::{Arith, Expert, Lane, Pick, MAX_ROWS};
 use ds_quant::QuantFormat;
@@ -387,6 +387,9 @@ const LEAST: f64 = 0.65;
 /// to 0.8, without reading ahead a tenth.
 const SEEK: f64 = 0.8;
 
+/// Experts of a layer that the CPU's threads are told of ahead, at most: a layer takes them about as long as fetching one or two.
+const SOON: usize = 2;
+
 /// How often a guess is right whose key is so much larger than the 6th one of its row, measured on 4,000 tokens of text.
 fn chance(margin: f32) -> f64 {
     const AT: [f64; 7] = [0.42, 0.69, 0.82, 0.89, 0.93, 0.95, 0.97];
@@ -420,6 +423,9 @@ pub struct Experts {
     flying: VecDeque<Flight>,
     bus: Bus,
     wishes: Vec<Wish>,
+    /// What each layer's router adds to its scores (a key is a score with that), and experts (layer, number) that the host will probably compute.
+    bias: Vec<Vec<f32>>,
+    soon: Vec<(usize, usize)>,
     /// What this window has sent for, and what it has begun to read from the files.
     fetched: Vec<u32>,
     sought: Vec<u32>,
@@ -451,6 +457,22 @@ fn used(picks: &[i32], t: usize, n_layers: usize, e: u32) -> bool {
     picks[l * t * KE..(l + 1) * t * KE].contains(&(e as i32 / n_layers as i32))
 }
 
+/// The experts `inside` VRAM, hottest first, in the order in which they lose the right to their slot: the last tenth holds the coolest tenth of every class. By heat alone a class of
+/// hot experts only has no slot that can change, and what its layers lack is computed by the host in every window (layers 21, 38 and 39 did).
+fn by_share(inside: &[u32], class_of: &[u8], classes: usize) -> Vec<u32> {
+    let class = |i: u32| class_of[i as usize] as usize;
+    let (mut size, mut seen) = (vec![0u32; classes], vec![0u32; classes]);
+    inside.iter().for_each(|&i| size[class(i)] += 1);
+    let mut v: Vec<(f64, u32)> = Vec::with_capacity(inside.len());
+    for &i in inside {
+        let c = class(i);
+        v.push((seen[c] as f64 / size[c] as f64, i));
+        seen[c] += 1;
+    }
+    v.sort_by(|a, b| a.0.total_cmp(&b.0)); // stable: the hotter one first
+    v.into_iter().map(|x| x.1).collect()
+}
+
 /// Cache ids go round the layers first, so experts nobody has picked yet fill the slots evenly.
 fn id(n_layers: usize, l: usize, e: usize) -> u32 {
     (e * n_layers + l) as u32
@@ -478,6 +500,11 @@ impl Experts {
             }
             fmt.push(LayerFmt::new(l, at, q(0)?, q(2)?, devices.len()));
         }
+        let bias = |l: usize| {
+            let b = host.set.read_tensor(host.set.require_tensor(&format!("blk.{l}.exp_probs_b.bias"))?)?;
+            Ok(b.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
+        };
+        let bias = layers.clone().map(bias).collect::<Result<Vec<Vec<f32>>, ds_gguf::Error>>().map_err(|e| e.to_string())?;
         // slots by what an expert takes on each card
         let size = |f: &LayerFmt| f.parts.iter().map(|p| p.at.bytes).collect::<Vec<_>>();
         let mut sizes: Vec<Vec<usize>> = fmt.iter().map(size).collect();
@@ -523,12 +550,15 @@ impl Experts {
         let mut inside: Vec<u32> = cache.plan(usize::MAX).iter().map(|c| c.expert).collect();
         let hot = |a: &u32, b: &u32| cache.heat(*b).total_cmp(&cache.heat(*a)).then(a.cmp(b));
         inside.sort_unstable_by(hot);
+        let inside = by_share(&inside, &class_of, sizes.len());
         let mut is_in = vec![false; n * NEXPERTS];
         inside.iter().for_each(|&i| is_in[i as usize] = true);
         let mut outside: Vec<u32> = (0..(n * NEXPERTS) as u32).filter(|&i| !is_in[i as usize]).collect();
         outside.sort_unstable_by(hot);
         let all: usize = (0..(n * NEXPERTS) as u32).map(bytes).sum();
-        let movable = if all <= ram_bytes { inside.len() } else { inside.len().div_ceil(10) };
+        // DSRS_LOAN: per cent of the slots that a read can borrow. None is worth it where all reads have work memory of their own (whole.rs): RAM then holds more of the others
+        let loan = std::env::var("DSRS_LOAN").ok().and_then(|v| v.parse().ok()).unwrap_or(10).min(100);
+        let movable = if all <= ram_bytes { inside.len() } else { (inside.len() * loan).div_ceil(100) };
         let order = inside[inside.len() - movable..].iter().chain(&outside).chain(inside[..inside.len() - movable].iter().rev());
         let mut list = Vec::new();
         let mut left = ram_bytes;
@@ -680,6 +710,8 @@ impl Experts {
             flying: VecDeque::new(),
             bus,
             wishes: Vec::new(),
+            bias,
+            soon: Vec::new(),
             fetched: Vec::new(),
             sought: Vec::new(),
             first_fill,
@@ -781,8 +813,8 @@ impl Experts {
         self.merged.wrapping_add(1)
     }
 
-    /// A layer of the running window has picked: send for what a later one will probably need, the surest first, if it comes in time.
-    pub fn picked(&mut self, p: &Picked) -> Result<(), String> {
+    /// A layer of the running window has picked: send for what a later one will probably need, the surest first, if it comes in time. `sub`: the shortcuts of the window.
+    pub fn picked(&mut self, p: &Picked, sub: Sub) -> Result<(), String> {
         let now = self.bus.now();
         self.came = p.came;
         self.bus.picked(now, p);
@@ -841,7 +873,41 @@ impl Experts {
                 self.fetched.push(w.id);
             }
         }
+        self.foresee(p, sub);
         Ok(())
+    }
+
+    /// Which experts of the guessed layer the host will probably compute: those that will not be in VRAM by then, have too much weight to be left out, and stand out so far that
+    /// none of the guessed ones could stand in for them.
+    fn foresee(&mut self, p: &Picked, sub: Sub) {
+        self.soon.clear();
+        let Some((ids, keys)) = p.guess else { return };
+        let layer = p.layer + AHEAD;
+        let then = self.bus.now() + AHEAD as f64 * self.bus.layer[p.t] + p.misses as f64 * self.bus.expert;
+        let mut found: Vec<(f32, usize)> = Vec::new();
+        for (ids, keys) in ids.chunks(KE).zip(keys.chunks(KE)) {
+            let score: [f32; KE] = std::array::from_fn(|i| keys[i] - self.bias[layer][ids[i] as usize]);
+            let all: f32 = score.iter().sum();
+            for (&e, &s) in ids.iter().zip(&score) {
+                let id = id(self.layers.len(), layer, e as usize);
+                let comes = self.cache.table()[id as usize] != NO_SLOT || self.flying.iter().any(|f| f.id == id && f.due <= then);
+                let alone = sub.rho == 0.0 || s * sub.rho >= score[KE - 1];
+                if !comes && alone && s >= sub.skip * all && self.home[id as usize].is_some() && !found.iter().any(|x| x.1 == e as usize) {
+                    found.push((s / all, e as usize));
+                }
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        self.soon.extend(found.into_iter().take(SOON).map(|x| (layer, x.1)));
+    }
+
+    /// Let the CPU's threads fetch what [`foresee`](Self::foresee) has found.
+    pub fn tell(&mut self, lane: &mut Lane) {
+        for (l, e) in std::mem::take(&mut self.soon) {
+            if let Some(i) = self.home[id(self.layers.len(), l, e) as usize] {
+                lane.ahead(&self.fmt[l].pick(self.arena.blob(i), false, &[1.0]));
+            }
+        }
     }
 
     fn save(&mut self, s: ds_store::Save) -> Result<(), String> {
@@ -1198,7 +1264,7 @@ impl Experts {
                 }
             })
             .collect();
-        lane.run(m.x, &picks, Arith::Exact, y).map_err(|e| e.to_string())?;
+        lane.run(m.x, &picks, Arith::Fine, y).map_err(|e| e.to_string())?;
         self.stats.cpu_s += t1.elapsed().as_secs_f64();
         self.stats.cpu_experts += want.len() as u64;
         self.stats.file_experts += files.len() as u64;
@@ -1406,6 +1472,18 @@ mod tests {
         println!("{} picks: {between} misses, {late} with the bookkeeping beside the next window, which started {beside} copies", 3000 * LAYERS * KE);
         assert!(none == 0 && beside > 1000);
         assert!(late as f64 <= 1.03 * between as f64, "{late} misses, {between} without");
+    }
+
+    #[test]
+    fn every_class_has_slots_that_can_change() {
+        // class 0: 40 experts, all hotter than the 160 of class 1
+        let class_of: Vec<u8> = (0..200).map(|i| (i >= 40) as u8).collect();
+        let v = super::by_share(&(0..200).collect::<Vec<u32>>(), &class_of, 2);
+        let last = |c: u8| v[180..].iter().copied().filter(|&i| class_of[i as usize] == c).collect::<Vec<u32>>();
+        assert_eq!((last(0), last(1)), ((36..40).collect(), (184..200).collect()));
+        // within a class the hottest still come first: they get the first slots, those that never change
+        assert!((0..2).all(|c| v.iter().filter(|&&i| class_of[i as usize] == c).is_sorted()));
+        assert_eq!(v.iter().collect::<std::collections::HashSet<_>>().len(), 200);
     }
 
     #[test]

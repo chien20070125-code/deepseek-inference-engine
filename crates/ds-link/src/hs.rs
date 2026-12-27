@@ -11,15 +11,17 @@ use crate::sha256::{ct_eq, hmac_sha256};
 use crate::util::{os_random, Key};
 use crate::wire::*;
 use crate::{LinkError, Result};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-pub const PROTO_VERSION: u16 = 2;
+pub const PROTO_VERSION: u16 = 4;
 const MAGIC: &[u8; 4] = b"DSLK";
 pub const HELLO_LEN: usize = 76;
 /// capability bit: rows may arrive as fp16
 pub const CAP_F16: u32 = 1;
+/// capability bit: the connection belongs to a session that has had others, so a server that does not know it must not begin a new one
+pub const GOES_ON: u32 = 2;
 
 /// What both PCs must agree on: the model (layout hash) and the settings fingerprint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +101,9 @@ impl Hello {
     pub fn kind(&self) -> u8 {
         (self.caps >> 8) as u8
     }
+    pub fn goes_on(&self) -> bool {
+        self.caps & GOES_ON != 0
+    }
     pub fn new(role: u8, path: u8, session: u64, id: Identity) -> Hello {
         let mut nonce = [0u8; 16];
         os_random(&mut nonce).expect("os random");
@@ -134,7 +139,21 @@ fn send_plain(s: &mut TcpStream, ty: u16, payload: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn recv_plain(r: &mut TcpStream) -> Result<Frame> {
+/// Reads until a moment, however few bytes come at a time. Unbuffered: nothing after the last frame of the handshake may be swallowed.
+struct Until<'a>(&'a TcpStream, Instant);
+
+impl Read for Until<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.1.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.0.set_read_timeout(Some(left))?;
+        self.0.read(buf)
+    }
+}
+
+fn recv_plain(r: &mut Until) -> Result<Frame> {
     let mut t = Tagger::plain();
     Ok(read_frame(r, &mut t, 4096)?)
 }
@@ -151,7 +170,7 @@ fn check_identity(mine: &Identity, theirs: &Hello) -> Option<RefuseCode> {
     }
 }
 
-/// Client side. `stream` is connected; timeouts are set by the caller.
+/// Client side. `stream` is connected; all of it takes `timeout` at most. `goes_on`: the session has had connections before.
 pub fn client_handshake(
     stream: &mut TcpStream,
     key: &Key,
@@ -159,12 +178,13 @@ pub fn client_handshake(
     session: u64,
     path: u8,
     kind: u8,
+    goes_on: bool,
     timeout: Duration,
 ) -> Result<Established> {
-    stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
-    let mut rd = stream.try_clone()?; // unbuffered: nothing after the last handshake frame may be swallowed
-    let my = Hello { caps: CAP_F16 | (kind as u32) << 8, ..Hello::new(0, path, session, id) };
+    let rd = stream.try_clone()?;
+    let mut rd = Until(&rd, Instant::now() + timeout);
+    let my = Hello { caps: CAP_F16 | if goes_on { GOES_ON } else { 0 } | (kind as u32) << 8, ..Hello::new(0, path, session, id) };
     let my_b = my.to_bytes();
     send_plain(stream, T_HELLO, &my_b)?;
     let f = recv_plain(&mut rd)?;
@@ -202,9 +222,9 @@ pub fn client_handshake(
 /// Server side. Returns `Err(Refused(code))` after telling the client the code
 /// (version / model / settings / role), `Err(AuthFailed)` after dropping silently.
 pub fn server_handshake(stream: &mut TcpStream, key: &Key, id: Identity, path: u8, timeout: Duration) -> Result<Established> {
-    stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
-    let mut rd = stream.try_clone()?; // unbuffered: nothing after the last handshake frame may be swallowed
+    let rd = stream.try_clone()?;
+    let mut rd = Until(&rd, Instant::now() + timeout);
     let f = recv_plain(&mut rd)?;
     if f.hdr.ty != T_HELLO {
         return Err(LinkError::Protocol("first frame is not HELLO".into()));

@@ -1634,6 +1634,13 @@ __global__ void k_mean4(const float* __restrict__ h, float* __restrict__ out) {
     for (size_t s = 0; s < HC; ++s) a += (double) h[(t * HC + s) * D + i];
     out[t * D + i] = (float) (0.25 * a);
 }
+// The same grid.
+__global__ void k_mix(const float* __restrict__ h, const float* __restrict__ pre, float* __restrict__ out) {
+    const size_t t = blockIdx.x, i = blockIdx.y * blockDim.x + threadIdx.x;
+    float a = 0.f;
+    for (size_t s = 0; s < HC; ++s) a += pre[t * HC + s] * h[(t * HC + s) * D + i];
+    out[t * D + i] = a;
+}
 }  // namespace
 
 extern "C" int32_t dsra_embed(const float* e, const uint32_t* which, float* h, float* pre, int64_t rows, void* stream) {
@@ -1665,6 +1672,11 @@ extern "C" int32_t dsra_sum_in(const uint16_t* host, const float* scale, float* 
 }
 extern "C" int32_t dsra_tap(const float* h, float* out, int64_t rows, void* stream) {
     k_mean4<<<dim3((unsigned) rows, D / 256), 256, 0, (cudaStream_t) stream>>>(h, out);
+    CK(cudaGetLastError());
+    return 0;
+}
+extern "C" int32_t dsra_mix(const float* h, const float* pre, float* out, int64_t rows, void* stream) {
+    k_mix<<<dim3((unsigned) rows, D / 256), 256, 0, (cudaStream_t) stream>>>(h, pre, out);
     CK(cudaGetLastError());
     return 0;
 }

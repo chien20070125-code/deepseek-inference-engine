@@ -14,6 +14,7 @@ ds-quant = { path = "../ds-quant" }
 ds-ref = { path = "../ds-ref" }
 ds-sample = { path = "../ds-sample" }
 ds-spec = { path = "../ds-spec" }
+ds-st = { path = "../ds-st" }
 ds-state = { path = "../ds-state" }
 ds-store = { path = "../ds-store" }
 

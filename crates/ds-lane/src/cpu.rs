@@ -53,3 +53,27 @@ pub fn cores() -> Vec<(usize, u8)> {
     }
     out
 }
+
+/// Is this logical CPU (0 to 63) one of the smaller cores, of a lower class than the highest? They work with 128 bits at a time.
+pub(crate) fn is_slow(cpu: usize) -> bool {
+    static SLOW: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let slow = SLOW.get_or_init(|| {
+        let c = cores();
+        c.iter().filter(|x| x.0 < 64 && x.1 < c[0].1).fold(0, |m, x| m | 1 << x.0)
+    });
+    cpu < 64 && slow >> cpu & 1 != 0
+}
+
+/// Is the calling thread on such a core now?
+pub(crate) fn slow_here() -> bool {
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn GetCurrentProcessorNumber() -> u32;
+        }
+        // SAFETY: a plain query.
+        is_slow(unsafe { GetCurrentProcessorNumber() } as usize)
+    }
+    #[cfg(not(windows))]
+    false
+}

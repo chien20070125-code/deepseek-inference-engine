@@ -201,7 +201,10 @@ impl Reply {
             }
         };
         self.wish = matches!(self.at, At::Drafting) || !quiet;
-        self.guess(room);
+        // ([`Reply::drafted`] makes it then: from the rest of the old block, if the new one follows other tokens than the window)
+        if !self.rounds.config.solo || shared {
+            self.guess(room);
+        }
     }
 
     /// The window that follows if the block is right.
@@ -513,7 +516,7 @@ impl Writer {
                     // a window alone, or a text whose drafts are often wrong, uses no more than the first ones; guesses use the others
                     let most = if shared || c.guess_rows == 0 || r.rounds.first_ok() < c.skip_below { c.max_drafts } else { BLOCK };
                     let draw = (r.temp > 0.0).then(|| (r.temp, std::array::from_fn(|i| uniform(r.seed, (pos + 1 + i) as u64, Stream::Draft))));
-                    d.start(r.seat, pos, y, &s.host.embed(y)?, c.least(), most, draw)?;
+                    d.start(r.seat, pos, y, &s.host.embed(y)?, c.least(shared), most, draw)?;
                     self.draft = Some((r.seat, pos));
                     crate::log(|| format!("draft for seat {}", r.seat));
                 }

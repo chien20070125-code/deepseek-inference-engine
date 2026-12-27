@@ -144,7 +144,7 @@ fn round(t: &Toy, r: &mut Rounds, rest: &mut Option<Block>, ctx: usize, seed: u6
     // Behind a window run ahead the next one is guessed from the rest of its block. A new block is made meanwhile, with the same numbers. It takes the
     // place of the old one if it follows the tokens under way: also those of that next window, if that was begun before the block came.
     let guess = |b: &Option<Block>| b.as_ref().and_then(|b| r.guess(&w, b, room, shared));
-    let mut g = if pos % 3 > 0 { guess(&block) } else { None };
+    let mut g = if pos % 3 > 0 && !r.config.solo { guess(&block) } else { None };
     if !shared && (block.is_none() || w.from_guess) {
         let b = t.block(ctx, seed, pos);
         let mut under_way = w.drafts.iter().chain(g.iter().flat_map(|g| &g.rows)).enumerate();
@@ -170,11 +170,12 @@ fn round(t: &Toy, r: &mut Rounds, rest: &mut Option<Block>, ctx: usize, seed: u6
     o.tokens
 }
 
+/// The present rules; the old ones, which skip drafts and guess from the rest of a block; more rows.
 fn config(i: u64) -> Config {
     match i % 3 {
         0 => Config::default(),
-        1 => Config { skip_below: 0.0, cool_down: false, ..Config::default() },
-        _ => Config { skip_below: 0.0, max_drafts: 5, guess_min: 0.0, ..Config::default() },
+        1 => Config { conf_min: 0.5, cum_min: 0.4, skip_below: 0.75, cool_down: true, guess_min: 0.2, guess_floor: 0.5, guess_cum: 0.4, solo: false, ..Config::default() },
+        _ => Config { cum_min: 0.4, max_drafts: 5, guess_rows: 5, guess_cum: 0.4, solo: false, ..Config::default() },
     }
 }
 
@@ -205,7 +206,7 @@ fn critical(df: f64) -> f64 {
 }
 
 /// DRAWS independent replies of 3 tokens from the same start. Returns (first token, three tokens) statistics.
-fn triples(t: &Toy, seed0: u64, n: &mut Paths) -> [(f64, f64); 2] {
+fn triples(t: &Toy, seed0: u64, pairs: bool, n: &mut Paths) -> [(f64, f64); 2] {
     let mut counts = vec![0u64; CTX];
     let mut rounds: [Rounds; 3] = std::array::from_fn(|i| Rounds::new(config(i as u64)));
     for trial in 0..DRAWS {
@@ -215,7 +216,7 @@ fn triples(t: &Toy, seed0: u64, n: &mut Paths) -> [(f64, f64); 2] {
         let seed = seed0 + trial;
         let (mut ctx, mut out, mut rest) = (START, Vec::new(), None);
         while out.len() < 3 {
-            for tok in round(t, r, &mut rest, ctx, seed, out.len() as u64, trial % 16 >= 14, n) {
+            for tok in round(t, r, &mut rest, ctx, seed, out.len() as u64, pairs || trial % 16 >= 14, n) {
                 ctx = next(ctx, tok);
                 out.push(tok);
             }
@@ -236,12 +237,12 @@ fn triples(t: &Toy, seed0: u64, n: &mut Paths) -> [(f64, f64); 2] {
 }
 
 /// One reply of DRAWS tokens (guesses behind guessed windows and all): every context's next tokens against its row.
-fn chain(t: &Toy, i: u64, seed: u64, n: &mut Paths) -> (f64, f64) {
+fn chain(t: &Toy, i: u64, seed: u64, pairs: bool, n: &mut Paths) -> (f64, f64) {
     let mut counts = vec![0u64; t.p.len() * t.v];
     let (mut r, mut rest) = (Rounds::new(config(i)), None);
     let (mut ctx, mut pos) = (START % t.p.len(), 0u64);
     while pos < DRAWS {
-        for tok in round(t, &mut r, &mut rest, ctx, seed, pos, pos / 1000 % 8 == 7, n) {
+        for tok in round(t, &mut r, &mut rest, ctx, seed, pos, pairs || pos / 1000 % 8 == 7, n) {
             counts[ctx * t.v + tok as usize] += 1;
             ctx = t.next(ctx, tok);
             pos += 1;
@@ -261,6 +262,16 @@ fn chain(t: &Toy, i: u64, seed: u64, n: &mut Paths) -> (f64, f64) {
 
 #[test]
 fn sampled_checks_write_what_plain_sampling_writes() {
+    writes_what_plain_sampling_writes(false);
+}
+
+#[test]
+fn in_pairs_too() {
+    writes_what_plain_sampling_writes(true);
+}
+
+/// `pairs`: another conversation writes too all the time, else in an eighth of it.
+fn writes_what_plain_sampling_writes(pairs: bool) {
     let next_job = AtomicUsize::new(0);
     let lines = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
@@ -273,8 +284,8 @@ fn sampled_checks_write_what_plain_sampling_writes() {
                 let (s, d) = (job / 5, job % 5);
                 let t = Toy::new(&settings()[s], d);
                 let mut n = Paths::default();
-                let [first, three] = triples(&t, (job as u64 + 1) << 32, &mut n);
-                let long = chain(&t, job as u64 % 3, 1000 + job as u64, &mut n);
+                let [first, three] = triples(&t, (job as u64 + 1) << 32, pairs, &mut n);
+                let long = chain(&t, job as u64 % 3, 1000 + job as u64, pairs, &mut n);
                 let mut text = format!("{:15} {:11}", SETTINGS[s], DRAFTERS[d]);
                 let mut ok = true;
                 for (name, (x, df)) in [("first", first), ("3 tokens", three), ("chain", long)] {
@@ -290,7 +301,7 @@ fn sampled_checks_write_what_plain_sampling_writes() {
                     n.hits,
                     n.ahead
                 );
-                assert!(n.drafted > 100_000 && n.hits > 1_000 && n.ahead > 1_000, "a path was not reached: {text}");
+                assert!(n.drafted > 100_000 && (pairs && n.guesses == 0 || n.hits > 1_000 && n.ahead > 1_000), "a path was not reached: {text}");
                 lines.lock().unwrap().push((job, ok, text));
             });
         }
@@ -370,7 +381,7 @@ fn drafts_from_the_64_best_tokens_write_what_plain_sampling_writes() {
                 // the share of a token that no draft can be
                 let never = |(p, q): (&Dist, &Option<Arc<Dist>>)| p.iter().filter(|x| q.as_ref().unwrap().prob(x.0) == 0.0).map(|x| x.1).sum::<f64>();
                 let never = t.p.iter().zip(&t.q).map(never).sum::<f64>() / WIDE as f64;
-                let (x, df) = chain(&t, i as u64 % 3, 2000 + i as u64, &mut n);
+                let (x, df) = chain(&t, i as u64 % 3, 2000 + i as u64, false, &mut n);
                 println!(
                     "t{} top_k{} top_p{} min_p{}, off by {off}, drawn at {temp} | chain {x:.0} / {:.0} (df {df}) | no draft for {never:.3} | accepted {:.2} right {:.2}, \
                      {} blocks with other tokens",

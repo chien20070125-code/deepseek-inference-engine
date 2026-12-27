@@ -1,14 +1,16 @@
 //! Link benchmark: round-trip time per message size.
 //!
-//!   ds-link-bench loopback [--count N]
+//!   ds-link-bench loopback [--count N] [--quiet US]
 //!       worker and main side in this process, 127.0.0.1, port chosen by the OS, a random key in a temp folder
 //!   ds-link-bench serve --bind HOST:PORT [--bind HOST:PORT ...] --key-file PATH [--model NAME]
 //!       worker side for the real two-PC measurement: accepts one session and echoes RUN as RUN_OK
-//!   ds-link-bench client --path HOST:PORT [--path HOST:PORT ...] --key-file PATH [--count N] [--model NAME]
+//!   ds-link-bench client --path HOST:PORT [--path HOST:PORT ...] --key-file PATH [--count N] [--quiet US] [--model NAME]
 //!       main side: probes every path (the probe set), then times echo probes and RUN / RUN_OK round trips
+//!   --quiet US: so many microseconds pass before each window, as while the engine runs its half (3500)
 //!
 //! Wildcard addresses (0.0.0.0, ::) are refused: bind the address of the path itself.
 
+use ds_link::gmac::{Gmac, Sum};
 use ds_link::sha256::sha256;
 use ds_link::testutil::{create_tempdir_key, loopback0};
 use ds_link::*;
@@ -32,7 +34,7 @@ impl Rng {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: ds-link-bench loopback [--count N] | serve --bind ADDR... --key-file PATH [--model NAME] | client --path ADDR... --key-file PATH [--count N] [--model NAME]");
+    eprintln!("usage: ds-link-bench loopback [--count N] [--quiet US] | serve --bind ADDR... --key-file PATH [--model NAME] | client --path ADDR... --key-file PATH [--count N] [--quiet US] [--model NAME]");
     std::process::exit(2)
 }
 
@@ -64,10 +66,10 @@ fn serve_loop(link: Arc<Link>) {
             Err(_) => return,
         };
         let r = match &m.message {
-            // as an engine's worker does: an output row and three rows for the drafter, together as long as the row that came
+            // as an engine's worker does: an output row and three rows for the drafter, as many values as the row that came
             Message::Run(r) => {
                 let (x, taps) = r.rows.split_at(r.rows.len() / 4);
-                let ok = RunOkRef { window: r.window, fmt: r.fmt, vals_per_row: r.vals_per_row / 4, rows: x, tap_fmt: r.fmt, taps: &[taps], more: &[] };
+                let ok = RunOkRef { window: r.window, fmt: r.fmt, vals_per_row: r.vals_per_row / 4, rows: x, tap_fmt: RowFmt::F16, taps: &[taps], more: &[] };
                 if link.reply_run(&m, &ok).is_err() {
                     return;
                 }
@@ -84,7 +86,7 @@ fn serve_loop(link: Arc<Link>) {
     }
 }
 
-fn client_run(link: &Link, count: usize) {
+fn client_run(link: &Link, count: usize, quiet: Duration) {
     let n_paths = link.path_info().len();
     println!("\n== probes per path (64 B x 1024, 80 KB x 200, 1 MiB goodput x 1 and 4 streams) ==");
     for p in 0..n_paths {
@@ -123,6 +125,7 @@ fn client_run(link: &Link, count: usize) {
         ("fp16, 1 row", RowFmt::F16, |_| 1),
         ("f32, 2 rows", RowFmt::F32, |_| 2),
         ("fp16, 2 rows", RowFmt::F16, |_| 2),
+        ("f32, 3 rows", RowFmt::F32, |_| 3),
         ("f32, 4 rows", RowFmt::F32, |_| 4),
         ("fp16, 4 rows", RowFmt::F16, |_| 4),
         ("f32, 8 rows", RowFmt::F32, |_| 8),
@@ -134,6 +137,10 @@ fn client_run(link: &Link, count: usize) {
         for i in 0..count + 50 {
             let t = t_of(i);
             let run = RunRef { window: i as u32, spec: false, p0: 0, tokens: &vec![1; t], fmt, vals_per_row: 20480, rows: &rows[i % 7..][..t * 20480], pre_per_row: 8, pre: &vec![0.5; t * 8] };
+            let t0 = Instant::now();
+            while t0.elapsed() < quiet {
+                std::hint::spin_loop();
+            }
             let t0 = Instant::now();
             if link.send_run(1, &run).is_err() {
                 ok = false;
@@ -163,15 +170,16 @@ fn client_run(link: &Link, count: usize) {
 }
 
 fn mac_speed() {
-    let buf = vec![0xa5u8; 1 << 20];
-    let key = [3u8; 16];
+    let (buf, mac) = (vec![0xa5u8; 1 << 20], Gmac::new(&[3; 16]));
     let t0 = Instant::now();
-    let mut x = 0u64;
-    for _ in 0..400 {
-        x ^= ds_link::siphash::siphash24(&key, &buf);
+    let mut x = 0;
+    for i in 0..400 {
+        let mut s = Sum::default();
+        mac.add(&mut s, &buf);
+        x ^= mac.tag(s, i)[0];
     }
     let dt = t0.elapsed().as_secs_f64();
-    println!("frame tag (SipHash-2-4) speed: {:.0} MB/s on this CPU (checksum {x:x})", 400.0 * (1 << 20) as f64 / dt / 1e6);
+    println!("frame tag (AES-128-GMAC) speed: {:.0} MB/s on this CPU (checksum {x:x})", 400.0 * (1 << 20) as f64 / dt / 1e6);
 }
 
 fn main() {
@@ -183,6 +191,7 @@ fn main() {
     let mut paths = Vec::new();
     let mut key_file: Option<PathBuf> = None;
     let mut count = 2000usize;
+    let mut quiet = Duration::ZERO;
     let mut model = "ds-link-bench".to_string();
     let mut i = 1;
     while i < args.len() {
@@ -192,6 +201,7 @@ fn main() {
             ("--path", Some(v)) => paths.push(parse_addr(&v)),
             ("--key-file", Some(v)) => key_file = Some(PathBuf::from(v)),
             ("--count", Some(v)) => count = v.parse().unwrap_or_else(|_| usage()),
+            ("--quiet", Some(v)) => quiet = Duration::from_micros(v.parse().unwrap_or_else(|_| usage())),
             ("--model", Some(v)) => model = v,
             _ => usage(),
         }
@@ -210,7 +220,7 @@ fn main() {
             let client = c.join().unwrap();
             let s2 = server.clone();
             let w = std::thread::spawn(move || serve_loop(s2));
-            client_run(&client, count);
+            client_run(&client, count, quiet);
             client.close();
             w.join().unwrap();
         }
@@ -238,7 +248,7 @@ fn main() {
                 std::process::exit(1)
             });
             link.wait_paths(paths.len(), Duration::from_secs(3));
-            client_run(&link, count);
+            client_run(&link, count, quiet);
             link.close();
         }
         _ => usage(),

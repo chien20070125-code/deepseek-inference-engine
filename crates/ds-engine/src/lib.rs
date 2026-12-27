@@ -5,7 +5,9 @@
 //! - [`Engine`]: embedding -> stages -> final norm + head, and the drafter; one conversation per seat.
 //! - [`write::Writer`]: replies written with drafts, one or more at a time.
 //! - [`sessions::Sessions`]: which conversations are kept, and where a new prompt can go on ([`state`] moves their rows).
+//! - [`whole`]: texts whose every position goes through all layers, for what it leaves there.
 
+mod chances;
 mod draft;
 pub mod experts;
 pub mod dense;
@@ -17,6 +19,7 @@ pub mod rows;
 pub mod sessions;
 pub mod stage;
 pub mod state;
+pub mod whole;
 pub mod write;
 
 pub use experts::CacheStats;
@@ -96,6 +99,8 @@ pub struct EngineOpts {
     pub seats: usize,
     /// Load the drafter (`*DSpark.gguf` in the model directory, about 8 GB of VRAM).
     pub draft: bool,
+    /// Tensors of the drafter that are taken from this file (safetensors) instead: one that was trained further.
+    pub draft_changes: Option<std::path::PathBuf>,
     /// Test only: replace the indexer's top-k (512), so its scoring path runs on short prompts.
     pub ix_topk: Option<usize>,
     /// The layers from `first_layer` on run in another process (`dsrs worker`). `split` then cuts only the layers here, and
@@ -130,7 +135,7 @@ pub struct EngineOpts {
 
 impl Default for EngineOpts {
     fn default() -> Self {
-        EngineOpts { split: Vec::new(), expert_bytes: 16_000_000_000, max_pos: 4096, seats: 1, draft: false, ix_topk: None, remote: None, ram_bytes: 80_000_000_000, leave_ram: 0, leave_vram: 0, threads: 0, per_layer: false, devices: vec![0], counts: None, read_from: 80, read_block: 32768, sub: Sub::default(), dense: None }
+        EngineOpts { split: Vec::new(), expert_bytes: 16_000_000_000, max_pos: 4096, seats: 1, draft: false, draft_changes: None, ix_topk: None, remote: None, ram_bytes: 80_000_000_000, leave_ram: 0, leave_vram: 0, threads: 0, per_layer: false, devices: vec![0], counts: None, read_from: 80, read_block: 32768, sub: Sub::default(), dense: None }
     }
 }
 
@@ -281,7 +286,7 @@ impl Engine {
         let short = Arc::new(ShortHead::new(head.matrix(), out.n_rows() as usize)?);
         let top = TopHead::new(short.clone(), &norm, host.cfg.eps, LIKELY)?;
         progress(&format!("output head and its 2-bit copy: {:.1} s", took()));
-        let drafter = if o.draft { Some(draft::load(dir, &host, short, o.seats)?) } else { None };
+        let drafter = if o.draft { Some(draft::load(dir, o.draft_changes.as_deref(), &host, short, o.seats)?) } else { None };
         if drafter.is_some() {
             progress(&format!("drafter: {:.1} s", took()));
         }
@@ -340,7 +345,7 @@ impl Engine {
     /// are not in VRAM give way to some that are.
     pub fn graph_ms(&mut self, seat: usize, ids: &[u32], repeats: usize) -> Result<Vec<f64>, String> {
         let r = Run { seat, p0: self.pos(seat), tokens: ids };
-        self.stages.iter_mut().for_each(|s| s.set_sub(Sub { rho: f32::MIN_POSITIVE, ..Sub::default() }));
+        self.stages.iter_mut().for_each(|s| s.set_sub(Sub { rho: f32::MIN_POSITIVE, once: self.sub.once, ..Sub::default() }));
         let out = self.here(r);
         let ms = out.and_then(|_| self.stages.iter_mut().map(|s| s.graph_ms(r, repeats)).collect());
         self.set_sub(self.sub);
@@ -382,12 +387,13 @@ impl Engine {
             return self.read(seat, ids);
         }
         let sub = self.sub;
-        if sub != Sub::default() {
-            self.set_sub(Sub::default());
+        let exact = Sub { once: sub.once, ..Sub::default() };
+        if sub != exact {
+            self.set_sub(exact);
         }
         let x = self.windows(seat, ids, window, false);
         self.set_sub(sub);
-        let x = x?;
+        let x = x?.x;
         Ok(self.logits(&x[x.len() - D..])?.to_vec())
     }
 
@@ -402,7 +408,7 @@ impl Engine {
 
     /// Feed `ids` in windows; returns the log-probability of each of them after the first, given everything before it.
     pub fn score(&mut self, seat: usize, ids: &[u32], window: usize) -> Result<Vec<f32>, String> {
-        let x = self.windows(seat, ids, window, true)?;
+        let x = self.windows(seat, ids, window, true)?.x;
         self.logprobs(&x[..x.len() - D], &ids[1..])
     }
 
@@ -410,7 +416,7 @@ impl Engine {
     /// which somebody else has chosen.
     pub fn told(&mut self, seat: usize, last: u32, ids: &[u32]) -> Result<Vec<f32>, String> {
         let Some((_, fed)) = ids.split_last() else { return Ok(Vec::new()) };
-        let x = self.windows(seat, &[&[last], fed].concat(), SEED_MAX, true)?;
+        let x = self.windows(seat, &[&[last], fed].concat(), SEED_MAX, true)?.x;
         self.logprobs(&x, ids)
     }
 
@@ -646,8 +652,8 @@ impl Engine {
         }
     }
 
-    /// Run `ids` in windows; returns the output rows of all of them, or of the last window only.
-    fn windows(&mut self, seat: usize, ids: &[u32], window: usize, all: bool) -> Result<Vec<f32>, String> {
+    /// Run `ids` in windows; returns the output rows and the taps of all of them, or of the last window only.
+    pub(crate) fn windows(&mut self, seat: usize, ids: &[u32], window: usize, all: bool) -> Result<WindowOut, String> {
         if ids.is_empty() || window == 0 || window > SEED_MAX || seat >= self.stages[0].seats() {
             return Err("feed: at least one token, 1 to 8 rows per pass, a seat that exists".into());
         }
@@ -663,11 +669,11 @@ impl Engine {
     }
 
     /// As [`Engine::windows`]. The next window runs here while the worker has the one before.
-    fn feed_windows(&mut self, seat: usize, ids: &[u32], window: usize, all: bool, done: &mut usize) -> Result<Vec<f32>, String> {
+    fn feed_windows(&mut self, seat: usize, ids: &[u32], window: usize, all: bool, done: &mut usize) -> Result<WindowOut, String> {
         let end = *done + ids.len();
         let mut p0 = *done;
         let mut out: VecDeque<(usize, usize, Option<u32>, WindowOut)> = VecDeque::new();
-        let mut last = Vec::new();
+        let mut last = WindowOut::default();
         let mut windows = ids.chunks(window);
         loop {
             let next = windows.next();
@@ -695,9 +701,10 @@ impl Engine {
                 }
                 *done = at + t;
                 if all {
-                    last.extend(o.x);
+                    last.x.extend(o.x);
+                    last.taps.iter_mut().zip(o.taps).for_each(|(a, b)| a.extend(b));
                 } else {
-                    last = o.x;
+                    last = o;
                 }
             }
         }

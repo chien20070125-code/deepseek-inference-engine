@@ -10,6 +10,8 @@
 //!   has no answer; neither has SUB, the shortcuts of the windows after it, nor SOON, which goes with the first part of a read, its
 //!   tokens: the worker makes ready for it while the layers before work on it. The read may never come; then the next request of its
 //!   conversation, or the next read, ends that.
+//! - WHOLE is a READ of several texts at position 0, each for itself, every row through every layer ([`crate::whole`]). Its first BULK message has the tokens and behind them the first positions of
+//!   the texts. The answer is that of a READ, and what all rows left, in BULK messages of 64 rows ([`encode_left`]). The parts of the next one may come while this one is under way, its request not.
 //! - `[ERR, number of the request, position of the conversation now, text]` when a request fails.
 //!
 //! One engine at a time; a new connection starts with empty conversations. (What is kept on the worker's disk goes over other sessions: far.rs.)
@@ -17,7 +19,7 @@
 
 use crate::experts::CacheStats;
 use crate::far::Far;
-use crate::rows::{Piece, PIECE, VALUES};
+use crate::rows::{Piece, Taken, PARTS, PIECE, VALUES};
 use crate::read::{read_rest, read_soon, rest_on, ChoiceRows, ReadOut, SourceBytes, TAP_ROWS};
 use crate::stage::{Run as Rows, StageTimes, D, HC};
 use crate::state::SourceRef;
@@ -31,6 +33,7 @@ use std::net::SocketAddr;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const ERR: u8 = 0x81;
@@ -41,9 +44,10 @@ const SAVE: u32 = 2;
 const LOAD: u32 = 3;
 const SUB: u32 = 4;
 const SOON: u32 = 5;
+const WHOLE: u32 = 6;
 /// Error text of a cancelled [`crate::Engine::feed`].
 pub const CANCELLED: &str = "cancelled";
-/// Connections over the first network: one carries about 1 GB/s (one thread at each end tags and copies), the network 2.4 GB/s.
+/// Connections over the first network: one thread at each end copies and tags, and one connection does not fill the network's 2.4 GB/s.
 pub(crate) const CONNECTIONS: usize = 4;
 /// A path that stays down this long is a dead peer.
 const LOST_AFTER: Duration = Duration::from_millis(1000);
@@ -81,6 +85,12 @@ pub fn identity(set: &GgufSet, layers: Range<usize>) -> Result<Identity, String>
 pub fn link_config(key_file: &std::path::Path, id: Identity) -> Result<LinkConfig, String> {
     let key = load_key(key_file).map_err(|e| format!("key file {}: {e}", key_file.display()))?;
     let mut c = LinkConfig::new(key, id);
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if !ds_link::gmac::fast() {
+            eprintln!("link: this processor lacks AES, AVX2 or VPCLMULQDQ: the tags of the frames are made the slow way, and every window takes longer");
+        }
+    });
     c.heartbeat = Duration::from_millis(250);
     c.missed_to_dead = 6;
     c.close_timeout = Duration::from_secs(1);
@@ -194,8 +204,8 @@ pub(crate) fn wait(l: &Link, timeout: Duration, cancel: Option<&AtomicBool>) -> 
 
 /// A request that is not a window: kind, number, how many BULK messages belong to it, and for a READ or SOON its position, for a SAVE the first
 /// and the last position of the rows and the position of the state, for a LOAD the positions that the seat keeps and how many tokens come
-/// behind them (0: all), for a SUB [`Sub::bytes`] and the bits of its three
-/// numbers.
+/// behind them (0: all), for a SUB [`Sub::bytes`] + 2 [`Sub::once`] and the bits of its three
+/// numbers, for a WHOLE its position and how many texts it has.
 fn words(b: &[u8]) -> Option<[u32; 6]> {
     (b.len() == 24).then(|| std::array::from_fn(|i| u32::from_le_bytes([b[i * 4], b[i * 4 + 1], b[i * 4 + 2], b[i * 4 + 3]])))
 }
@@ -275,6 +285,43 @@ fn encode_rows(number: u32, part: u32, out: &ReadOut, i: usize) -> Vec<u8> {
     put(&mut b, of(&c.cnt, n, first, p.rows()));
     put(&mut b, of(&c.cand, n, first, p.rows()));
     b
+}
+
+/// A message with what the rows `r` of a WHOLE have left: number of the request, first row, rows; then their values, part after part, and their scales.
+fn encode_left(number: u32, l: &Taken, r: Range<usize>) -> Vec<u8> {
+    let mut b = Vec::with_capacity(32 + r.len() * PARTS * (D * 2 + 4));
+    put(&mut b, &[number, r.start as u32, r.len() as u32]);
+    let bytes = |b: &mut Vec<u8>, p: *const u8, n: usize| {
+        // SAFETY: the bytes of n numbers.
+        b.extend_from_slice(unsafe { std::slice::from_raw_parts(p, n) });
+    };
+    (0..PARTS).for_each(|k| bytes(&mut b, l.part(k, r.clone()).0.as_ptr().cast(), r.len() * D * 2));
+    (0..PARTS).for_each(|k| bytes(&mut b, l.part(k, r.clone()).1.as_ptr().cast(), r.len() * 4));
+    b
+}
+
+/// Is it such a message? The number of its request.
+fn is_left(b: &[u8]) -> Option<u32> {
+    (b.len() > 20 && b[..8] == 3u64.to_le_bytes()).then(|| u32::from_le_bytes([b[8], b[9], b[10], b[11]]))
+}
+
+/// Put it in its place. Returns how many rows it had.
+fn place_left(mut b: &[u8], l: &Taken) -> Result<usize, String> {
+    let head: Vec<u32> = take(&mut b)?;
+    let (first, n) = (head[1] as usize, head[2] as usize);
+    if n == 0 || first + n > l.rows() || b.len() != n * PARTS * (D * 2 + 4) {
+        return Err("rows of a read of whole texts: wrong size".into());
+    }
+    let (values, scales) = b.split_at(n * PARTS * D * 2);
+    for (k, (v, s)) in values.chunks_exact(n * D * 2).zip(scales.chunks_exact(n * 4)).enumerate() {
+        let (to, scale) = l.at(k, first);
+        // SAFETY: n rows from `first` on lie in the memory, and nobody else has them yet.
+        unsafe {
+            std::ptr::copy_nonoverlapping(v.as_ptr(), to.cast(), v.len());
+            std::ptr::copy_nonoverlapping(s.as_ptr(), scale.cast(), s.len());
+        }
+    }
+    Ok(n)
 }
 
 /// Streams of up to 64 rows, straight into page-locked memory.
@@ -361,6 +408,8 @@ pub struct Remote {
     read: Option<Sending>,
     /// Answers that came while another one was waited for.
     early: Vec<(u32, Result<Answer, String>)>,
+    /// What the rows of a WHOLE leave: number of the request, the place for them, and how many are not here yet.
+    left: Option<(u32, Taken, usize)>,
     /// Positions that the worker's conversations hold, by seat, as far as that is sure.
     held: HashMap<usize, usize>,
     /// What the worker has been told.
@@ -379,7 +428,7 @@ const LOST: &str = "the worker connection was lost: reset to start a new convers
 
 impl Remote {
     pub fn connect(opts: RemoteOpts, id: Identity) -> Result<Remote, String> {
-        let mut r = Remote { opts, id, link: None, window: 0, out: Vec::new(), read: None, early: Vec::new(), held: HashMap::new(), sub: Sub::default(), times: Vec::new() };
+        let mut r = Remote { opts, id, link: None, window: 0, out: Vec::new(), read: None, early: Vec::new(), left: None, held: HashMap::new(), sub: Sub::default(), times: Vec::new() };
         let t0 = Instant::now();
         loop {
             match r.open() {
@@ -421,7 +470,7 @@ impl Remote {
     fn tell(&mut self, s: Sub) -> Result<(), String> {
         let new = s != std::mem::replace(&mut self.sub, s);
         if new && self.link.is_some() {
-            self.request(0, [SUB, s.bytes as u32, 0, s.rho.to_bits(), s.skip.to_bits(), s.read.to_bits()])?;
+            self.request(0, [SUB, s.bytes as u32 | (s.once as u32) << 1, 0, s.rho.to_bits(), s.skip.to_bits(), s.read.to_bits()])?;
         }
         Ok(())
     }
@@ -436,6 +485,7 @@ impl Remote {
         self.read = None;
         self.out.clear();
         self.early.clear();
+        self.left = None;
         self.held.clear();
     }
 
@@ -494,13 +544,25 @@ impl Remote {
 
     /// Send what a block of the read `number` left for the layers there. The block with the last row ends the read.
     pub fn part(&mut self, number: u32, o: &ReadOut) -> Result<(), String> {
-        let r = self.read.as_mut().filter(|r| r.number == number).ok_or(LOST)?;
-        let (seat, p0, first) = (r.seat, r.p0, r.parts);
-        // one message for what is not rows, then the pieces of the rows, several at once
+        let r = self.read.as_ref().filter(|r| r.number == number).ok_or(LOST)?;
+        let (seat, p0, first, end) = (r.seat, r.p0, r.parts, r.end);
+        let parts = first + self.parts(seat, number, first, o)?;
+        self.read.iter_mut().for_each(|r| r.parts = parts);
+        if !o.h.is_empty() && o.from + o.h.rows() == end {
+            // the worker starts now: until its answer is here nobody knows where its conversation stands
+            self.held.insert(seat, 0);
+            if let Some(o) = self.out.iter_mut().find(|o| o.0 == number) {
+                o.3 = Instant::now(); // the worker's time counts from here
+            }
+            self.request(seat, [READ, number, parts, p0 as u32, 0, 0])?;
+        }
+        Ok(())
+    }
+
+    /// The messages from number `first` on with what a block has left: one for what is not rows, then the pieces of the rows, several at once. Returns how many.
+    fn parts(&mut self, seat: usize, number: u32, first: u32, o: &ReadOut) -> Result<u32, String> {
         let (pieces, rest) = (o.h.pieces().len(), !o.sources.is_empty() || !o.points.is_empty() || o.h.is_empty());
         let all = pieces + rest as usize;
-        r.parts += all as u32;
-        let last = !o.h.is_empty() && o.from + o.h.rows() == r.end;
         let link = self.link.as_ref().ok_or(LOST)?;
         let next = AtomicUsize::new(0);
         let send = || loop {
@@ -517,14 +579,41 @@ impl Remote {
             others.into_iter().fold(send(), |a, t| a.and(t.join().unwrap_or_else(|_| Err("a sending thread has ended".into()))))
         });
         sent.map_err(|e| self.fail(e))?;
-        let part = first + all as u32 - 1;
-        if last {
-            // the worker starts now: until its answer is here nobody knows where its conversation stands
-            self.held.insert(seat, 0);
-            if let Some(o) = self.out.iter_mut().find(|o| o.0 == number) {
-                o.3 = Instant::now(); // the worker's time counts from here
-            }
-            self.request(seat, [READ, number, part + 1, p0 as u32, 0, 0])?;
+        Ok(all as u32)
+    }
+
+    /// Send a read of whole texts, which begin at `starts`, and what all its rows left here. Returns its number and how many messages that were, for [`Remote::whole_begins`]. The worker may be busy with
+    /// the one before.
+    pub fn whole(&mut self, tokens: &[u32], starts: &[usize], o: &ReadOut) -> Result<(u32, u32), String> {
+        self.next(0)?;
+        let number = self.window;
+        let all: Vec<u32> = tokens.iter().copied().chain(starts.iter().map(|&s| s as u32)).collect();
+        self.post(0, &Message::Bulk(encode(number, 0, &all, &ReadOut::default(), [].into_iter())))?;
+        Ok((number, 1 + self.parts(0, number, 1, o)?))
+    }
+
+    /// The worker has answered the one before: it can begin with this one, of `rows` rows.
+    pub fn whole_begins(&mut self, (number, parts): (u32, u32), texts: usize, rows: usize) -> Result<(), String> {
+        self.held.insert(0, 0);
+        self.left = Some((number, Taken::new(rows)?, rows));
+        self.out.push((number, 1, rows.min(TAP_ROWS), Instant::now()));
+        self.request(0, [WHOLE, number, parts, 0, texts as u32, 0])
+    }
+
+    /// What all rows of it left behind the last layer.
+    pub fn whole_ends(&mut self, number: u32, cancel: &AtomicBool) -> Result<Taken, String> {
+        self.recv(number, cancel)?;
+        while self.left.as_ref().is_some_and(|l| l.2 > 0) {
+            let m = wait(self.link.as_ref().ok_or(LOST)?, self.opts.timeout, Some(cancel)).map_err(|e| self.fail(e))?;
+            self.take(m)?;
+        }
+        self.left.take().filter(|l| l.0 == number).map(|l| l.1).ok_or_else(|| LOST.into())
+    }
+
+    /// Take what has come: while nobody reads it, the worker can send only so much.
+    pub fn look(&mut self) -> Result<(), String> {
+        while let Some(m) = self.link.as_ref().and_then(|l| l.try_recv()) {
+            self.take(m)?;
         }
         Ok(())
     }
@@ -624,6 +713,13 @@ impl Remote {
 
     /// Keep an answer that somebody will ask for.
     fn take(&mut self, m: Incoming) -> Result<(), String> {
+        if let (Message::Bulk(b), Some((number, to, missing))) = (&m.message, &mut self.left) {
+            if is_left(b) == Some(*number) {
+                let n = place_left(b, to);
+                *missing = missing.saturating_sub(*n.as_ref().unwrap_or(&0));
+                return n.map(|_| ()).map_err(|e| self.fail(e));
+            }
+        }
         let (w, r) = match m.message {
             Message::RunOk(r) => (r.window, Ok(Answer::Rows(r, m.at))),
             Message::Bulk(b) => match decode(&b) {
@@ -716,6 +812,14 @@ pub trait Backend {
     fn read_on(&mut self) -> Result<Option<WindowOut>, String> {
         Err("no read is under way".into())
     }
+    /// As [`Backend::read`] at position 0, for `tokens` that are several texts, which begin at `starts`: each for itself, every row through every layer. When it is over, [`Backend::left`] has what all
+    /// rows left.
+    fn whole(&mut self, _seat: usize, _tokens: &[u32], _starts: &[usize], _o: ReadOut) -> Result<Option<WindowOut>, String> {
+        Err("no reads of whole texts here".into())
+    }
+    fn left(&mut self) -> Option<Arc<Taken>> {
+        None
+    }
     /// Nobody wants the read any more, or the one that was to come. Its seat stands where it stood before, or it is empty.
     fn read_stop(&mut self) -> Result<(), String> {
         Ok(())
@@ -774,6 +878,14 @@ impl Backend for Vec<crate::Stage> {
     }
     fn read_on(&mut self) -> Result<Option<WindowOut>, String> {
         rest_on(self).map(|o| o.map(last_rows))
+    }
+    fn whole(&mut self, seat: usize, tokens: &[u32], starts: &[usize], o: ReadOut) -> Result<Option<WindowOut>, String> {
+        read_at(self, seat, 0)?;
+        self.iter_mut().for_each(|s| s.texts = starts.to_vec());
+        read_rest(self, seat, tokens, o).map(|o| o.map(last_rows))
+    }
+    fn left(&mut self) -> Option<Arc<Taken>> {
+        self.last_mut().and_then(|s| s.left.take())
     }
     fn read_stop(&mut self) -> Result<(), String> {
         self.iter_mut().try_for_each(|s| s.read_end(false))
@@ -847,6 +959,22 @@ fn reply(link: &Link, m: &Incoming, window: u32, o: &WindowOut, fmt: RowFmt, wor
     link.reply_run(m, &RunOkRef { window, fmt, vals_per_row: D as u32, rows: &o.x, tap_fmt: RowFmt::F16, taps: &o.taps.each_ref().map(|t| &t[..]), more: &more })
 }
 
+/// What all rows of a WHOLE left, over several connections at once.
+fn send_left(link: &Link, conv: u32, number: u32, l: &Taken) -> Result<(), String> {
+    let next = AtomicUsize::new(0);
+    let send = || loop {
+        let a = next.fetch_add(PIECE, SeqCst);
+        if a >= l.rows() {
+            return Ok(());
+        }
+        link.send_bulk(conv, encode_left(number, l, a..l.rows().min(a + PIECE))).map_err(|e| e.to_string())?;
+    };
+    std::thread::scope(|s| {
+        let others: Vec<_> = (1..CONNECTIONS).map(|_| s.spawn(send)).collect();
+        others.into_iter().fold(send(), |a, t| a.and(t.join().unwrap_or_else(|_| Err("a sending thread has ended".into()))))
+    })
+}
+
 /// How a read shares the worker's time with windows. After a step of the read, windows go first for a fifth of the time that it took, if there are any, and one of them in any case. Then
 /// it is the read's turn, though windows may wait: the engine sends them without a pause, guessed ones among them, when it has nothing left to read itself. (What comes here of a
 /// read are its last 2,688 rows at most: a second of work.)
@@ -894,7 +1022,7 @@ fn session(link: &Link, b: &mut dyn Backend, stop: &AtomicBool) -> String {
 fn asked(m: &Incoming) -> Option<[u32; 6]> {
     match &m.message {
         Message::Run(r) => Some([RUN, r.window, 0, r.p0, 0, 0]),
-        Message::Control(b) => words(b).filter(|r| [READ, SAVE, LOAD, SUB, SOON].contains(&r[0])),
+        Message::Control(b) => words(b).filter(|r| [READ, SAVE, LOAD, SUB, SOON, WHOLE].contains(&r[0])),
         _ => None,
     }
 }
@@ -929,10 +1057,14 @@ fn requests(link: &Link, b: &mut dyn Backend, stop: &AtomicBool) -> String {
                             _ => (to, *number, *t0),
                         };
                         crate::log(|| format!("READ {number}: done"));
+                        let left = b.left().filter(|_| r.is_ok());
                         let sent = match r {
                             Ok(o) => reply(link, to, number, &o.unwrap_or_default(), RowFmt::F32, b.take_work(), t0),
                             Err(e) => link.reply(to, &error(number, b.pos(to.conv as usize), e)),
                         };
+                        if let Some(Err(e)) = left.map(|l| send_left(link, to.conv, number, &l)) {
+                            return format!("reply failed: {e}");
+                        }
                         if let Err(e) = sent {
                             return format!("reply failed: {e}");
                         }
@@ -959,7 +1091,7 @@ fn requests(link: &Link, b: &mut dyn Backend, stop: &AtomicBool) -> String {
             continue;
         };
         if kind == SUB {
-            b.set_sub(Sub { rho: f32::from_bits(x), skip: f32::from_bits(y), read: f32::from_bits(z), bytes: number != 0 });
+            b.set_sub(Sub { rho: f32::from_bits(x), skip: f32::from_bits(y), read: f32::from_bits(z), bytes: number & 1 != 0, once: number & 2 != 0 });
             continue;
         }
         // The engine reads one text at a time and leaves its conversation alone meanwhile: else it has given up the read that is under way, or the one that was to come
@@ -1004,14 +1136,23 @@ fn requests(link: &Link, b: &mut dyn Backend, stop: &AtomicBool) -> String {
                     })
                 }
             }
-            (_, READ) => match b.read(seat, x, &given.tokens, given.out) {
-                Ok(None) => {
+            (_, READ | WHOLE) => {
+                let r = if kind == WHOLE {
+                    let (tokens, starts) = given.tokens.split_at(given.tokens.len().saturating_sub(y));
+                    b.whole(seat, tokens, &starts.iter().map(|&s| s as usize).collect::<Vec<_>>(), given.out)
+                } else {
+                    b.read(seat, x, &given.tokens, given.out)
+                };
+                if let Ok(None) = r {
                     going = Some((m, number, t0));
                     if ready.is_some() { turns.first() } else { turns.step(t0.elapsed()) }
                     continue;
                 }
-                r => r.map(|o| reply(link, &m, number, &o.unwrap_or_default(), RowFmt::F32, b.take_work(), t0)),
-            },
+                if let Some(Err(e)) = b.left().filter(|_| r.is_ok()).map(|l| send_left(link, m.conv, number, &l)) {
+                    return format!("reply failed: {e}");
+                }
+                r.map(|o| reply(link, &m, number, &o.unwrap_or_default(), RowFmt::F32, b.take_work(), t0))
+            }
             (_, SAVE) => b.save(seat, x..y, z).map(|(window, sources)| {
                 let state = ReadOut { points: vec![(z, window)], ..Default::default() };
                 link.reply(&m, &Message::Bulk(encode(number, 0, &[], &state, sources.iter().map(|s| s.view()))))
@@ -1090,6 +1231,8 @@ mod tests {
         late: bool,
         due: bool,
         rests: Arc<[AtomicUsize; 2]>,
+        /// What the rows of whole texts leave.
+        left: Option<Arc<Taken>>,
     }
 
     impl Fake {
@@ -1119,7 +1262,7 @@ mod tests {
             let t = r.tokens.len();
             self.pos[r.seat] = r.p0 + t;
             let x: Vec<f32> = h.chunks(HC * D).flat_map(|c| c[..D].iter().map(|v| v + r.p0 as f32)).collect();
-            Ok(WindowOut { x, taps: std::array::from_fn(|k| vec![pre[0] + k as f32 + self.sub.rho - self.sub.skip + self.sub.read + 0.5 * self.sub.bytes as u8 as f32; t * D]), ..Default::default() })
+            Ok(WindowOut { x, taps: std::array::from_fn(|k| vec![pre[0] + k as f32 + self.sub.rho - self.sub.skip + self.sub.read + 0.5 * self.sub.bytes as u8 as f32 + self.sub.once as u8 as f32; t * D]), ..Default::default() })
         }
         fn read_soon(&mut self, seat: usize, p0: usize, tokens: &[u32]) -> Result<bool, String> {
             self.other(None);
@@ -1162,6 +1305,28 @@ mod tests {
             let g = self.going.as_mut().ok_or("no read")?;
             g.1 -= 1;
             Ok(if g.1 == 0 { self.going.take().map(|g| g.2) } else { None })
+        }
+        /// The taps of a row are its token, its position in its text and the texts before it; what goes to the norm is its stream, and the first row has a scale.
+        fn whole(&mut self, seat: usize, tokens: &[u32], starts: &[usize], o: ReadOut) -> Result<Option<WindowOut>, String> {
+            let h = o.h.to_f32();
+            let left = Taken::new(tokens.len())?;
+            for r in 0..tokens.len() {
+                let text = starts.partition_point(|&s| s <= r) - 1;
+                for (k, v) in [tokens[r] as f32, (r - starts[text]) as f32, text as f32, h[r * HC * D]].into_iter().enumerate() {
+                    let (to, scale) = left.at(k, r);
+                    // SAFETY: a row of memory that nobody else has.
+                    unsafe {
+                        std::slice::from_raw_parts_mut(to, D).fill(ds_link::rows::f32_to_f16(v));
+                        *scale = if r == 0 { 4.0 } else { 1.0 };
+                    }
+                }
+            }
+            self.left = Some(Arc::new(left));
+            self.pos[seat] = 0;
+            self.read(seat, 0, tokens, o)
+        }
+        fn left(&mut self) -> Option<Arc<Taken>> {
+            self.left.take()
         }
         fn read_stop(&mut self) -> Result<(), String> {
             self.stopped.fetch_add(self.going.take().is_some() as usize, SeqCst);
@@ -1265,6 +1430,47 @@ mod tests {
         assert_eq!((&tokens[..], o.from, o.h.to_f32()), (&[1, 2, 3][..], 6, [[6f32; VALUES], [7f32; VALUES]].concat()));
         assert_eq!((o.sources.len(), &o.choice.idx[..], o.points.len()), (2, &[6, 7][..], 1));
         assert_eq!(words(&[0; 23]), None);
+    }
+
+    /// The rows of the second read are sent while the worker has the first one. (Page-locked memory: this one needs a GPU.)
+    #[test]
+    fn whole_texts_leave_something_at_every_row() {
+        let dir = ds_link::testutil::TempDir::new("e8");
+        let key = dir.0.join("key");
+        ds_link::create_key_file(&key).unwrap();
+        let id = Identity { model_id: [3; 32], settings: 20 };
+        let w = Worker::with(&key, id, Fake { steps: 20, ..Default::default() });
+        let opts = RemoteOpts { addrs: vec![w.addr], key_file: key.clone(), first_layer: 20, timeout: Duration::from_secs(10), wait: Duration::ZERO, fmt: RowFmt::F32 };
+        let no = AtomicBool::new(false);
+        let mut r = Remote::connect(opts, id).unwrap();
+        let block = |n: usize, k: u32| -> (Vec<u32>, Vec<usize>, ReadOut) {
+            let h: Vec<f32> = (0..n).flat_map(|r| vec![k as f32 + r as f32 * 0.25; HC * D]).collect();
+            ((0..n as u32).map(|r| r + k).collect(), vec![0, 2, n / 4 * 2], ReadOut { from: 0, h: Streams::from_f32(&h), pre: vec![1.0; n * HC], ..Default::default() })
+        };
+        let mut away: Option<((u32, u32), usize, u32)> = None;
+        for (n, k) in [(200, 1), (130, 50), (64, 7), (0, 0)] {
+            let new = (n > 0).then(|| {
+                let (tokens, starts, o) = block(n, k);
+                (r.whole(&tokens, &starts, &o).unwrap(), n, k)
+            });
+            if let Some((w, n, k)) = away.take() {
+                let left = r.whole_ends(w.0, &no).unwrap();
+                assert_eq!(left.rows(), n);
+                for row in 0..n {
+                    let (at, text) = if row < 2 { (row, 0) } else if row < n / 4 * 2 { (row - 2, 1) } else { (row - n / 4 * 2, 2) };
+                    let want = [(row as u32 + k) as f32, at as f32, text as f32, k as f32 + row as f32 * 0.25].map(ds_link::rows::f32_to_f16);
+                    for (part, want) in want.into_iter().enumerate() {
+                        let (v, s) = left.part(part, row..row + 1);
+                        assert!(v.iter().all(|&x| x == want) && s == [if row == 0 { 4.0 } else { 1.0 }], "row {row}, part {part}");
+                    }
+                }
+            }
+            if let Some((w, n, _)) = new {
+                r.look().unwrap();
+                r.whole_begins(w, 3, n).unwrap();
+            }
+            away = new;
+        }
     }
 
     /// The engine keeps windows waiting for the worker while a read is under way there: the read has its turn after each of them.
@@ -1558,7 +1764,7 @@ mod tests {
             let opts = RemoteOpts { addrs: vec![l.local_addrs()[0]], key_file: key.clone(), first_layer: 20, timeout: Duration::from_secs(10), wait: Duration::ZERO, fmt: RowFmt::F32 };
             let mut r = Remote::connect(opts, id).unwrap();
             let f = r.folder();
-            f.list(&mut |_| {}).unwrap();
+            f.list(&mut |_| true).unwrap();
             f.write("store.dsrs", &[b"a mark"]).unwrap();
             let mut p0 = 0;
             // windows until `end`: how many, the median of their times, and the longest
@@ -1674,14 +1880,16 @@ mod tests {
         // a new conversation
         run(&mut r, 0, 2, &no).unwrap();
         // shortcuts hold for the windows after them, also over a lost connection, and not for the next engine
-        r.set_sub(Sub { rho: 0.75, skip: 0.5, read: 0.0625, bytes: true });
+        r.set_sub(Sub { rho: 0.75, skip: 0.5, read: 0.0625, bytes: true, once: false });
         let tap = |r: &mut Remote, p0: usize| run(r, p0, 1, &no).unwrap().taps[0][0];
         assert_eq!(tap(&mut r, 2), 1.0625);
         r.drop_link();
         assert_eq!(tap(&mut r, 0), 1.0625);
+        r.set_sub(Sub { once: true, ..Sub::default() });
+        assert_eq!(tap(&mut r, 1), 1.25);
         r.set_sub(Sub::default());
-        assert_eq!(tap(&mut r, 1), 0.25);
-        r.set_sub(Sub { rho: 0.75, skip: 0.5, read: 0.0625, bytes: true });
+        assert_eq!(tap(&mut r, 2), 0.25);
+        r.set_sub(Sub { rho: 0.75, skip: 0.5, read: 0.0625, bytes: true, once: true });
         drop(r);
         let mut r = Remote::connect(opts.clone(), id).unwrap();
         assert_eq!(tap(&mut r, 0), 0.25); // the worker takes the next engine

@@ -69,10 +69,15 @@ fn port(r: &Reply) -> Vec<Row> {
     out
 }
 
+/// The thresholds of the reference script.
+fn old() -> Config {
+    Config { conf_min: 0.5, cum_min: 0.4, max_drafts: 3, skip_below: 0.75, cool_down: true, guess_rows: 3, guess_min: 0.2, guess_floor: 0.5, guess_cum: 0.4, duo_draft: 0.4, shared_skips: false, draft_temp: 0.0, solo: false }
+}
+
 /// The same stream through the library, the engine's calls in order.
 fn library(r: &Reply) -> Vec<Row> {
     // (the script's logs were made with the cool down off)
-    let mut rounds = Rounds::new(Config { cool_down: false, ..Config::default() });
+    let mut rounds = Rounds::new(Config { cool_down: false, ..old() });
     let (mut p, room) = (0usize, 1 << 20);
     let mut out = Vec::new();
     while p + TAIL < r.tok.len() {
@@ -169,7 +174,7 @@ fn cuts() {
     assert_eq!(keep_drafts(&[0.9, 0.9, 0.9, 0.9], 0.5, 0.4, 3), 3);
     assert_eq!(keep_drafts(&[0.5, 0.8, 0.9], 0.5, 0.4, 3), 2); // products 0.5, 0.4 (kept: not below), 0.36
     assert_eq!(keep_drafts(&[0.49, 0.99], 0.5, 0.4, 3), 0);
-    let c = Config::default();
+    let c = old();
     assert_eq!(guess_len(&[0.19, 0.9], &c, 3), 0);
     assert_eq!(guess_len(&[0.2, 0.9, 0.9, 0.9], &c, 5), 3); // the guessed token is not in the product
     assert_eq!(guess_len(&[0.9, 0.6, 0.6], &c, 3), 2);
@@ -196,12 +201,12 @@ fn a_block_may_end_at_the_least_confidence() {
     };
     let mut guesses = 0;
     for i in 0..3000 {
-        let c = if i % 3 == 0 { Config { guess_rows: 0, ..Config::default() } } else { Config::default() };
+        let c = [Config { guess_rows: 0, ..old() }, old(), Config { guess_min: 0.3, ..Config::default() }][i % 3];
         let r = Rounds::new(c);
         let all = Block { drafts: (0..5).map(Draft::certain).collect(), conf: (0..5).map(|_| next()).collect() };
-        let n = all.conf.iter().position(|&v| v < c.least()).unwrap_or(5);
-        let cut = Block { drafts: all.drafts[..n].to_vec(), conf: all.conf[..n].to_vec() };
         for shared in [false, true] {
+            let n = all.conf.iter().position(|&v| v < c.least(shared)).unwrap_or(5);
+            let cut = Block { drafts: all.drafts[..n].to_vec(), conf: all.conf[..n].to_vec() };
             let w = r.window(&all, 100, shared);
             assert_eq!(w, r.window(&cut, 100, shared));
             let g = r.guess(&w, &all, 100, shared);
@@ -209,13 +214,13 @@ fn a_block_may_end_at_the_least_confidence() {
             guesses += g.is_some() as usize;
         }
     }
-    assert!(guesses > 500 && Config::default().least() == 0.2 && Config { guess_rows: 0, ..Config::default() }.least() == 0.4);
+    assert!(guesses > 500 && old().least(false) == 0.2 && old().least(true) == 0.4 && Config { guess_rows: 0, ..old() }.least(false) == 0.5);
 }
 
 #[test]
 fn skip_until_first_drafts_are_right() {
     // no guess (shared skips kept): the share only moves by checked first drafts
-    let mut r = Rounds::new(Config { shared_skips: true, cool_down: false, ..Config::default() });
+    let mut r = Rounds::new(Config { shared_skips: true, cool_down: false, ..old() });
     assert!(!r.begin(100, false).draft, "starts at 0.5");
     let w = r.window(&sure_block(), 100, false);
     for i in 1..=7 {
@@ -228,7 +233,7 @@ fn skip_until_first_drafts_are_right() {
 
 #[test]
 fn cool_down_after_a_round_without_drafts() {
-    let mut r = Rounds::new(Config { skip_below: 0.0, ..Config::default() });
+    let mut r = Rounds::new(Config { skip_below: 0.0, ..old() });
     assert!(r.begin(100, false).draft);
     round(&mut r, &Window::default(), None, 0); // the block offered nothing
     assert!(!r.begin(100, false).draft);
@@ -238,7 +243,7 @@ fn cool_down_after_a_round_without_drafts() {
 
 #[test]
 fn two_conversations() {
-    let mut r = Rounds::new(Config::default());
+    let mut r = Rounds::new(old());
     let mut b = sure_block();
     b.conf = vec![0.45, 0.95, 0.95, 0.9, 0.9];
     assert!(r.begin(100, true).draft, "every round drafts, whatever the share of right ones");
@@ -251,7 +256,7 @@ fn two_conversations() {
 
 #[test]
 fn room_and_a_guess_that_cannot_be_used() {
-    let mut r = Rounds::new(Config::default());
+    let mut r = Rounds::new(old());
     let b = sure_block();
     let w = Window::default();
     assert_eq!(r.guess(&w, &b, 1, false), None, "no token left behind this window");
@@ -271,7 +276,7 @@ fn room_and_a_guess_that_cannot_be_used() {
 
 /// A right guess of `[0, 1, 2]`, waiting for the next round.
 fn guessed() -> Rounds {
-    let mut r = Rounds::new(Config::default());
+    let mut r = Rounds::new(old());
     let w = Window::default();
     let g = r.guess(&w, &sure_block(), 100, false);
     assert!(!round(&mut r, &w, g, 0).guess_hit);
@@ -298,14 +303,14 @@ fn room_less_than_the_guess_was_made_with() {
 
 #[test]
 fn no_block_without_room_for_a_draft() {
-    let mut r = Rounds::new(Config { skip_below: 0.0, ..Config::default() });
+    let mut r = Rounds::new(Config { skip_below: 0.0, ..old() });
     assert!(!r.begin(1, false).draft);
     assert!(r.begin(2, false).draft);
 }
 
 #[test]
 fn a_window_from_a_guess_does_not_cool() {
-    let mut r = Rounds::new(Config { skip_below: 0.0, ..Config::default() });
+    let mut r = Rounds::new(Config { skip_below: 0.0, ..old() });
     let mut block = sure_block();
     block.conf = vec![0.9, 0.9, 0.1, 0.1, 0.1];
     let w = Window { drafts: vec![Draft::certain(0)], from_guess: false };
@@ -323,10 +328,10 @@ fn a_window_from_a_guess_does_not_cool() {
 #[test]
 fn shared_without_duo_draft_and_a_lower_one() {
     // DUO_DRAFT off: a shared round skips as a lone one does
-    let mut r = Rounds::new(Config { duo_draft: 0.0, ..Config::default() });
+    let mut r = Rounds::new(Config { duo_draft: 0.0, ..old() });
     assert!(!r.begin(100, true).draft);
     // below both cuts: confidence and product are cut to it
-    let r = Rounds::new(Config { duo_draft: 0.3, ..Config::default() });
+    let r = Rounds::new(Config { duo_draft: 0.3, ..old() });
     let mut b = sure_block();
     b.conf = vec![0.6, 0.6, 0.9, 0.9, 0.9]; // products 0.6, 0.36, 0.32
     assert_eq!(r.window(&b, 100, false).drafts.len(), 1);
@@ -353,7 +358,7 @@ fn drafts_without_a_distribution() {
 #[test]
 fn which_requests_draw_their_drafts() {
     let d = SamplerConfig::default;
-    let c = Config { draft_temp: 0.5, ..Config::default() };
+    let c = Config { draft_temp: 0.5, ..old() };
     assert_eq!(c.draws_at(&d()), 0.5);
     assert_eq!(c.draws_at(&SamplerConfig { temperature: 0.6, top_k: 64, top_p: 0.9, min_p: 0.1, ..d() }), 0.3);
     for s in [
@@ -366,7 +371,7 @@ fn which_requests_draw_their_drafts() {
     ] {
         assert_eq!(c.draws_at(&s), 0.0, "{s:?}");
     }
-    assert_eq!(Config::default().draws_at(&d()), 0.0, "off if nobody asks for it");
+    assert_eq!(old().draws_at(&d()), 0.0, "off if nobody asks for it");
 }
 
 #[test]
@@ -378,4 +383,24 @@ fn how_likely_a_draft_is_kept() {
     let kept = (0..100_000).filter(|&seed| { let d = Draft::drawn(q.clone(), seed, 0); check(&p, Some(&d), seed, 0) == d.tok }).count();
     // a refused draft cannot come back as the token drawn from the rest
     assert!((kept as f64 / 1e5 - 0.5).abs() < 0.01, "{kept}");
+}
+
+/// The thresholds of a single reply say nothing about pairs: these draft, and check, as with the old ones.
+#[test]
+fn pairs_are_as_with_the_old_thresholds() {
+    let (mut a, mut b, mut drafts) = (Rounds::new(old()), Rounds::new(Config::default()), 0);
+    for i in 0..20_000u64 {
+        let u = |k: u64| uniform(i, k, Stream::Plain);
+        let room = 1 + (u(0) * 6.0) as usize;
+        let (x, y) = (a.begin(room, true), b.begin(room, true));
+        assert_eq!(x, y);
+        let block = Block { drafts: (0..5).map(Draft::certain).collect(), conf: (1..6).map(|k| u(k).sqrt() as f32).collect() };
+        let (v, w) = if x.draft { (a.window(&block, room, true), b.window(&block, room, true)) } else { Default::default() };
+        assert_eq!(v, w);
+        assert!(a.guess(&v, &block, room, true).is_none() && b.guess(&w, &block, room, true).is_none());
+        drafts += v.drafts.len();
+        let agree = (u(6) * 4.0) as usize;
+        assert_eq!(round(&mut a, &v, None, agree), round(&mut b, &w, None, agree));
+    }
+    assert!(drafts > 10_000);
 }

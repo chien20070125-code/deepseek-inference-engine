@@ -5,12 +5,14 @@ mod k2cli;
 mod xacli;
 mod xbcli;
 mod xccli;
+mod xscli;
 mod chaincli;
 mod d4cli;
 mod draftcli;
 mod refcli;
 mod layercli;
 mod gencli;
+mod tapscli;
 mod workercli;
 mod servecli;
 mod upcli;
@@ -34,10 +36,12 @@ fn main() {
         Some("bench-xa") => xacli::run(rest),
         Some("bench-xb") => xbcli::run(rest),
         Some("bench-xc") => xccli::run(rest),
+        Some("bench-xs") => xscli::run(rest),
         Some("bench-chain") => chaincli::run(rest),
         Some("bench-dram") => d4cli::run(rest),
         Some("ref-generate") => refcli::run(rest),
         Some("ids") => refcli::ids(rest),
+        Some("chat-ids") => refcli::chat_ids(rest),
         Some("ref-draft") => draftcli::run(rest),
         Some("layer-dump") => layercli::dump(rest),
         Some("layer-check") => layercli::check(rest),
@@ -67,7 +71,7 @@ fn info() {
     println!("  bench-pin-chunks <chunk_gib> <count> [flags]   (count page-locked allocations held in one process)");
     println!("  bench-dequant [--mib 64] [--iters 50]           (GPU dequantisation speed, all formats)");
     println!("  bench-prefill [--gguf <dir>] [--layer 10] [--n 32] [--m 64,128,256,512,2048] [--iters 5] [--acc16]   (needs --features cublas)");
-    println!("  bench-xa | bench-xb | bench-xc | bench-chain | bench-dram   (run one with --help)");
+    println!("  bench-xa | bench-xb | bench-xc | bench-xs | bench-chain | bench-dram   (run one with --help)");
     println!("  ref-generate --gguf <dir> --prompt <text> [--max-tokens 24] [--temp 0] [--threads 12] [--dump-dir DIR]   (CPU reference model, --help)");
     println!("  ref-draft --gguf <dir> --prompt <text> [--max-tokens 80] [--dump DIR] [--mutants noise,taps,ring]   (DSpark drafter on the CPU)");
     println!("  layer-dump --gguf <dir> --out <dir> [--layers 0,1,3] | layer-check --gguf <dir> --dump <dir> --layer L [--t 1|2]   (--help)");

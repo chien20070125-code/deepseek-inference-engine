@@ -23,7 +23,7 @@ impl RawPeer {
     pub fn connect(addr: SocketAddr, key: &Key, id: Identity, session: u64, path: u8) -> Result<RawPeer> {
         let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2))?;
         s.set_nodelay(true)?;
-        let est = hs::client_handshake(&mut s, key, id, session, path, 0, Duration::from_secs(5))?;
+        let est = hs::client_handshake(&mut s, key, id, session, path, 0, false, Duration::from_secs(5))?;
         s.set_read_timeout(Some(Duration::from_secs(5)))?;
         let rd = BufReader::new(s.try_clone()?);
         Ok(RawPeer { stream: s, rd, tx: est.tx, rx: est.rx, scratch: Vec::new(), sent_log: Vec::new() })

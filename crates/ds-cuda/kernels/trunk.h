@@ -46,6 +46,7 @@ typedef struct TrkHc {
     const float* rw;         // [T][6] their weights
     const float* y_host;     // [T][5120] what the host computed, read for the rows with n_miss[t] != 0
     const uint32_t* n_miss;
+    const uint32_t* here;    // [T] bit k: the partial products of the row's expert k are there, else they are 0; NULL = all are
     const float* eg_kv;      // [T][5][5120] Engram: gate[t][s] * kv[t][4] is added to stream s after that; NULL = none
     const float* eg_gate;    // [T][4]
     const void* fn;          // [24][4 * 5120] f32: `part` is made with these, NULL = not
@@ -123,6 +124,8 @@ typedef struct TrkJobs {
     uint32_t* n_miss;          // [T] how many it has
     const uint32_t* seq;       // these two: device
     TrkAhead ahead;
+    const void** blob;         // [T][6], device: the addresses of the experts (NULL = the row does without it) for xs.h; NULL = the four arrays above get jobs
+    uint32_t* here;            // [T] with it: bit k = there is one
 } TrkJobs;
 typedef struct TrkPick {
     const float *part, *sq, *bias;

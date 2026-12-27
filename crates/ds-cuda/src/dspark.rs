@@ -147,6 +147,8 @@ pub struct DraftCfg {
     /// Tokens whose logit is so far below the best one of a row keep an approximate logit ([`ShortHead`]); 0: all logits are exact, which takes
     /// longer.
     pub near: f32,
+    /// Of each block the experts that are loaded, the others are never picked; empty: all of them.
+    pub kept: [Vec<usize>; BLOCKS],
 }
 
 /// One tensor: ggml type id and its bytes.
@@ -172,7 +174,7 @@ pub struct DraftGpu {
     d: *mut c_void,
     host: *mut Host,
     _bufs: Vec<DevBuf>,
-    _output: Arc<ShortHead>,
+    output: Arc<ShortHead>,
     /// Bytes of weights uploaded (without the trunk's output matrix).
     pub weight_bytes: usize,
     seq: u32,
@@ -356,17 +358,40 @@ fn apart(b: &[u8]) -> (Vec<u8>, Vec<u8>) {
     (q, e)
 }
 
-fn block(l: &mut Load, b: usize) -> Result<DsdBlock, String> {
-    const NE: usize = 128;
+/// Experts of a block.
+const NE: usize = 128;
+
+/// The parts `of` a tensor of NE parts.
+fn pick(b: &[u8], of: &[usize]) -> Vec<u8> {
+    let n = b.len() / NE;
+    of.iter().flat_map(|&e| &b[e * n..(e + 1) * n]).copied().collect()
+}
+
+/// All experts, those of `kept` first and in this order.
+fn order(kept: &[usize]) -> Result<Vec<usize>, String> {
+    let mut is = [false; NE];
+    if !kept.iter().all(|&e| e < NE && !std::mem::replace(&mut is[e], true)) || (1..6).contains(&kept.len()) {
+        return Err(format!("drafter: at least 6 different experts of {NE} a block are to be kept"));
+    }
+    Ok(kept.iter().copied().chain((0..NE).filter(|&e| !is[e])).collect())
+}
+
+fn block(l: &mut Load, b: usize, kept: &[usize]) -> Result<DsdBlock, String> {
+    // An expert that is not loaded is behind all others: its number points past the ones that are there, and its bias keeps it from being picked.
+    let order = order(kept)?;
+    let here = &order[..if kept.is_empty() { NE } else { kept.len() }];
     let n = |s: &str| format!("blk.{b}.{s}");
     let q_kv = [l.read(&n("attn_q_a.weight"), BF16, 1280 * D * 2)?, l.read(&n("attn_kv.weight"), BF16, 512 * D * 2)?].concat();
-    let router = l.read(&n("ffn_gate_inp.weight"), F32, NE * D * 4)?;
+    let router = pick(&l.read(&n("ffn_gate_inp.weight"), F32, NE * D * 4)?, &order);
+    let mut bias = pick(&l.read(&n("exp_probs_b.bias"), F32, NE * 4)?, &order);
+    bias[here.len() * 4..].chunks_exact_mut(4).for_each(|b| b.copy_from_slice(&f32::NEG_INFINITY.to_le_bytes()));
     let gates = [l.read(&n("ffn_gate_shexp.weight"), BF16, 2304 * D * 2)?, l.read(&n("ffn_up_shexp.weight"), BF16, 2304 * D * 2)?, to_bf16(&n("ffn_gate_inp.weight"), &router)?].concat();
     // gate and up of an expert lie side by side
-    let g = apart(&l.read(&n("ffn_gate_exps.weight"), MXFP4, NE * 2304 * 160 * 17)?);
-    let u = apart(&l.read(&n("ffn_up_exps.weight"), MXFP4, NE * 2304 * 160 * 17)?);
-    let d = apart(&l.read(&n("ffn_down_exps.weight"), MXFP4, NE * D * 72 * 17)?);
-    let pair = |a: &[u8], b: &[u8]| -> Vec<Vec<u8>> { a.chunks(a.len() / NE).zip(b.chunks(b.len() / NE)).map(|(a, b)| [a, b].concat()).collect() };
+    let mut experts = |s: &str, bytes: usize| -> Result<_, String> { Ok(apart(&pick(&l.read(&n(s), MXFP4, NE * bytes)?, here))) };
+    let g = experts("ffn_gate_exps.weight", 2304 * 160 * 17)?;
+    let u = experts("ffn_up_exps.weight", 2304 * 160 * 17)?;
+    let d = experts("ffn_down_exps.weight", D * 72 * 17)?;
+    let pair = |a: &[u8], b: &[u8]| -> Vec<Vec<u8>> { a.chunks(a.len() / here.len()).zip(b.chunks(b.len() / here.len())).map(|(a, b)| [a, b].concat()).collect() };
     let (gu_q, gu_e) = (l.put(&pair(&g.0, &u.0))?, l.put(&pair(&g.1, &u.1))?);
     let hc = |l: &mut Load, s: &str, len: usize| -> Result<[P; 2], String> {
         Ok([l.tensor(&n(&format!("hc_attn_{s}.weight")), F32, len * 4)?, l.tensor(&n(&format!("hc_ffn_{s}.weight")), F32, len * 4)?])
@@ -390,7 +415,7 @@ fn block(l: &mut Load, b: usize) -> Result<DsdBlock, String> {
             hb[1],
             l.tensor(&n("ffn_norm.weight"), F32, D * 4)?,
             l.put(&[b4("gates", &gates, D)?])?,
-            l.tensor(&n("exp_probs_b.bias"), F32, NE * 4)?,
+            l.put(&[bias])?,
             l.in_4_bits(&n("ffn_down_shexp.weight"), D, 2304)?,
             gu_q,
             gu_e,
@@ -410,7 +435,7 @@ impl DraftGpu {
         let mut l = Load { get, bufs: Vec::new(), bytes: 0 };
         let mut blk = [DsdBlock { t: [std::ptr::null(); 22] }; BLOCKS];
         for (b, out) in blk.iter_mut().enumerate() {
-            *out = block(&mut l, b)?;
+            *out = block(&mut l, b, &cfg.kept[b])?;
         }
         let w = DsdWeights {
             blk,
@@ -441,7 +466,7 @@ impl DraftGpu {
         check(unsafe { dsd_create(&w, &mut d) }).map_err(e)?;
         // SAFETY: plain query of the object made above.
         check(unsafe { dsd_host(d, &mut host, &mut bytes) }).map_err(e)?;
-        let g = DraftGpu { d, host, _bufs: l.bufs, _output: output, weight_bytes: l.bytes, seq: 0, seeding: false, drafting: None };
+        let g = DraftGpu { d, host, _bufs: l.bufs, output, weight_bytes: l.bytes, seq: 0, seeding: false, drafting: None };
         if bytes as usize != std::mem::size_of::<Host>() {
             return Err(format!("dspark.h and dspark.rs disagree about DsdHost: {bytes} and {} bytes", std::mem::size_of::<Host>()));
         }
@@ -480,13 +505,13 @@ impl DraftGpu {
     /// Start a draft after the token `y` (embedding row `emb`) at position `p0`; the positions before it are seeded. `stop`: no draft
     /// from the first one on whose confidence is below it. `most`: so many are enough; up to 3 take a tenth less time than 5, and are the
     /// same ones. Every draft is the best token of its row, or with `draw` one of the [`TOP`] best ones, drawn from their softmax at that temperature
-    /// with these numbers of [0, 1).
+    /// with these numbers of [0, 1); 1 + a token instead of a number: that token is the draft, and the ones behind it follow it.
     pub fn start(&mut self, seat: usize, p0: usize, y: u32, emb: &[f32], stop: f32, most: usize, draw: Option<(f32, [f64; BLOCK])>) -> Result<(), String> {
         if emb.len() != D {
             return Err("draft: an embedding row of 5120 expected".into());
         }
         let (temp, u) = draw.unwrap_or_default();
-        if draw.is_some() && !(temp > 0.0 && temp.is_finite() && u.iter().all(|u| (0.0..1.0).contains(u))) {
+        if draw.is_some() && !(temp > 0.0 && temp.is_finite() && u.iter().all(|u| (0.0..1.0 + self.output.vocab() as f64).contains(u))) {
             return Err(format!("draft: drawn at temperature {temp} with {u:?}"));
         }
         if self.drafting.is_some() {

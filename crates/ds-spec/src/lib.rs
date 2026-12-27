@@ -1,4 +1,4 @@
-//! Rules for drafts and guesses, as tuned on Strata's engine. No GPU.
+//! Rules for drafts and guesses. No GPU. (tools/flow finds the best thresholds for other kernels or another drafter.)
 //!
 //! One round of one conversation, with `y` the last token written and `pos` the position of the next one:
 //!
@@ -57,7 +57,7 @@ pub use check::{check, uniform, Dist, Draft, Stream};
 use ds_sample::SamplerConfig;
 use std::borrow::Borrow;
 
-/// The settings; [`Config::default`] is the tuned set, but for [`Config::shared_skips`].
+/// The settings. [`Config::default`] is what was best for a single reply with the kernels of 2026-12-27 (tools/flow); pairs have the cuts of the engine before it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Config {
     /// A draft is checked while its own confidence is at least this ...
@@ -77,39 +77,46 @@ pub struct Config {
     /// The guessed window's further drafts: least confidence, and least product.
     pub guess_floor: f32,
     pub guess_cum: f32,
-    /// While another conversation writes too, both cuts are at most this.
+    /// While another conversation writes too, both cuts are this (0: those above).
     pub duo_draft: f32,
     /// Keep the two skips while another conversation writes too (false: every round drafts).
     pub shared_skips: bool,
     /// The drafts of a sampled reply are drawn from the drafter's distribution, at so many times the temperature of the reply (0: the drafter's best
     /// tokens). A drawn one is kept with the sum of min(p, q) over all tokens, the best one with its p. See [`Config::draws_at`].
     pub draft_temp: f32,
+    /// Behind a right guess of a single reply the drafter has the card alone, and the next guess is from its new block; else from the rest of the old one, beside the draft.
+    pub solo: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
-            conf_min: 0.5,
-            cum_min: 0.4,
+            conf_min: 0.27,
+            cum_min: 0.52,
             max_drafts: 3,
-            skip_below: 0.75,
-            cool_down: true,
+            skip_below: 0.02,
+            cool_down: false,
             guess_rows: 3,
-            guess_min: 0.2,
-            guess_floor: 0.5,
-            guess_cum: 0.4,
+            guess_min: 0.0,
+            guess_floor: 0.11,
+            guess_cum: 0.63,
             duo_draft: 0.4,
             shared_skips: false,
             draft_temp: 0.0,
+            solo: true,
         }
     }
 }
 
 impl Config {
     /// Neither a window nor a guess uses a block from the first draft on whose confidence is below this, so the drafter may stop there.
-    pub fn least(&self) -> f32 {
-        let window = if self.duo_draft > 0.0 { self.conf_min.min(self.duo_draft) } else { self.conf_min };
-        if self.guess_rows > 0 { window.min(self.guess_min) } else { window }
+    /// `shared`: while another conversation writes too, without guesses.
+    pub fn least(&self, shared: bool) -> f32 {
+        match shared {
+            true if self.duo_draft > 0.0 => self.duo_draft,
+            false if self.guess_rows > 0 => self.conf_min.min(self.guess_min),
+            _ => self.conf_min,
+        }
     }
 
     /// The temperature at which the drafts for a request are drawn; 0: they are the drafter's best tokens. So it is for a greedy request (also by
@@ -240,8 +247,7 @@ impl Rounds {
         let c = self.config;
         let (mut floor, mut cum) = (c.conf_min, c.cum_min);
         if shared && c.duo_draft > 0.0 {
-            floor = floor.min(c.duo_draft);
-            cum = cum.min(c.duo_draft);
+            (floor, cum) = (c.duo_draft, c.duo_draft);
         }
         let k = keep_drafts(&block.conf, floor, cum, c.max_drafts.min(room.saturating_sub(1)).min(block.drafts.len()));
         Window { drafts: block.drafts[..k].to_vec(), from_guess: false }

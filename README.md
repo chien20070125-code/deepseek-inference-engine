@@ -23,17 +23,17 @@ DeepSeek V4.1 Flash 是可以免費下載的 AI 模型，能聊天、寫程式�
 
 ## 有多快
 
-這是在我自己的兩台電腦上量到的速度。token 是模型處理文字的單位，1 個 token 大約是 1.4 個中文字，所以「174 token/秒」大約是每秒寫 240 個中文字。「預填充」是模型在回答之前，先把你給的內容讀完。
+這是在我自己的兩台電腦上量到的速度。token 是模型處理文字的單位，1 個 token 大約是 1.4 個中文字，所以「200 token/秒」大約是每秒寫 280 個中文字。「預填充」是模型在回答之前，先把你給的內容讀完。
 
 | 寫回答（多次的平均） | 中文 | 英文 | 程式碼 |
 |---|---|---|---|
-| 新的對話 | 174 token/秒 | 167 token/秒 | 216 token/秒 |
-| 對話已經有 3 萬 token（大約 4 萬個中文字） | 163 token/秒 | 154 token/秒 | 200 token/秒 |
-| 對話已經有 24 萬 token（大約 34 萬個中文字） | 159 token/秒 | 152 token/秒 | 208 token/秒 |
-| 對話已經有 46 萬 token（大約 65 萬個中文字） | 164 token/秒 | 153 token/秒 | 199 token/秒 |
-| 兩個新的對話同時進行，每個 | 133 token/秒 | 122 token/秒 | 156 token/秒 |
+| 新的對話 | 200 token/秒 | 202 token/秒 | 281 token/秒 |
+| 對話已經有 3 萬 token（大約 5 萬個中文字） | 202 token/秒 | 197 token/秒 | 266 token/秒 |
+| 對話已經有 22 萬 token（大約 30 萬個中文字） | 165 token/秒 | 179 token/秒 | 259 token/秒 |
+| 對話已經有 43 萬 token（大約 60 萬個中文字） | 182 token/秒 | 193 token/秒 | 243 token/秒 |
+| 兩個新的對話同時進行，每個 | 167 token/秒 | 158 token/秒 | 200 token/秒 |
 
-這是本程式 0.0.2 版的速度。從這一版開始，就算對話很長，寫回答也不會慢多少；舊的 0.0.1 版在 30 萬 token 的對話裡，比這一版慢將近兩成。
+這是本程式 0.0.4 版的速度。用同樣的題目量新的對話，0.0.2 版是中文 174、英文 167、程式碼 216 token/秒，所以這一版寫中文快約 15%、英文快約 21%、程式碼快約 30%。題目不同，速度會差一兩成。
 
 | 預填充（多次的平均） | 速度 | 需要的時間 |
 |---|---|---|
@@ -43,11 +43,13 @@ DeepSeek V4.1 Flash 是可以免費下載的 AI 模型，能聊天、寫程式�
 | 11 萬 token（大約 15 萬個中文字） | 約 6,900 token/秒 | 約 16 秒 |
 | 100 萬 token（大約 140 萬個中文字），只量一次 | 約 5,400 token/秒 | 約 3 分鐘 |
 
-這些數字開了幾個「用一點精確度換速度」的選項，列在後面的「進階選項」。「怎麼安裝」裡的指令沒有開這些選項，寫回答會慢一些：中文 134 token/秒、英文 121 token/秒、程式碼 144 token/秒。
+預填充是 0.0.2 版量的，0.0.4 版重量了其中幾種長度，差不多。
+
+這些數字開了幾個「用一點精確度換速度」的選項，列在後面的「進階選項」。「怎麼安裝」裡的指令沒有開這些選項，寫回答會慢一些：用 0.0.2 版量，中文 134 token/秒、英文 121 token/秒、程式碼 144 token/秒，0.0.4 版還沒量。
 
 ### 換成別的硬體
 
-每一欄都實際量過。我手上只有第二張表最右欄的硬體，也就是我現在用的兩台電腦。其他欄是用它模擬的：不用的顯示卡停用，多出來的記憶體先占住，CPU 和硬碟沒有換。
+這兩張表是 0.0.3 版量的，0.0.4 版還沒有每一種都重量，所以最右欄的速度比上面的低。每一欄都實際量過。我手上只有第二張表最右欄的硬體，也就是我現在用的兩台電腦。其他欄是用它模擬的：不用的顯示卡停用，多出來的記憶體先占住，CPU 和硬碟沒有換。
 
 **一台電腦，16 GB 的顯示卡**
 
@@ -203,7 +205,7 @@ cargo build --release -p ds-cli
 | 專家構成（全部 120 個張量） | `IQ1_M` 60 個＋`IQ2_XXS` 42 個＋`IQ2_XS` 18 個（132 GB） |
 | Engram 表（模型查資料用的大表） | `IQ4_NL`（110.6 GB），一直放在硬碟 |
 | 負責「先猜」的小模型 | 8.5 GB（檔案大小） |
-| 第一台 | 第 1～20 關，專家在 RTX 5090 放 16 GB、在記憶體放 63 GB |
+| 第一台 | 第 1～20 關，專家在 RTX 5090 放 18.5 GB、在記憶體放 63 GB |
 | 第二台 | 第 21～40 關，專家在 RTX 5080 和 RTX 5070 Ti 各放 11.8 GB、在記憶體放 48 GB |
 | 對話 | 同時 2 個，每個最長 100 萬 token |
 | 精度 | 400 題 MMLU-Pro（各科選擇題測驗）答對 85.5%，只測過一次，當時還沒有 `--read-bytes` |
@@ -217,12 +219,13 @@ cargo build --release -p ds-cli
 第一台的指令：
 
 ```
-.\dsrs.exe serve --listen 127.0.0.1:8095 --remote 192.0.2.2:27850 --remote-wait 120 --key-file link.key --gguf models/DeepSeek-V4.1-Flash --seats 2 --ctx 1048576 --expert-gb 16 --ram-gb 70 --counts deepseek-1214.counts --draft --draft-temp 0.8 --route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --read-bytes --read-from 48 --dense dense4.bin --pictures --keep-dir worker --keep-disk-gb 40
+.\dsrs.exe serve --listen 127.0.0.1:8095 --remote 192.0.2.2:27850 --remote-wait 120 --key-file link.key --gguf models/DeepSeek-V4.1-Flash --seats 2 --ctx 1048576 --expert-gb 18.5 --ram-gb 70 --counts deepseek-1214.counts --draft --draft-changes drafter-kept.safetensors --draft-temp 0.8 --route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --read-bytes --read-from 48 --dense dense4.bin --pictures --keep-dir worker --keep-disk-gb 400
 ```
 
-- `deepseek-1214.counts` 在下載的壓縮檔裡就有，和 `dsrs.exe` 放在同一個資料夾。
+- `deepseek-1214.counts` 和 `drafter-kept.safetensors` 在 `crates/ds-plan/data` 裡，和 `dsrs.exe` 放在同一個資料夾。
+- `--draft-changes drafter-kept.safetensors`（0.0.4 版起）：負責「先猜」的小模型有些專家很少用到，不載入它們可以省 2.7 GB 的顯示卡記憶體，所以 `--expert-gb` 能從 16 加到 18.5。猜對的比例只少 0.08 個百分點。
 - `dense4.bin` 要自己產生（看後面的「進階選項」）。沒有的話，把 `--dense dense4.bin` 拿掉就好。
-- `--read-from 48`：48 token 以上的內容整批預填充。`--remote-wait 120`：啟動時最多等第二台 120 秒。`--keep-disk-gb 40`：存對話最多用 40 GB 硬碟。
+- `--read-from 48`：48 token 以上的內容整批預填充。`--remote-wait 120`：啟動時最多等第二台 120 秒。`--keep-disk-gb 400`：存對話最多用 400 GB 硬碟，7 天沒用到的會刪掉。
 - 表格裡「兩台：5090，64 GB；5070 Ti，64 GB」那一欄，和上面的指令不同的地方：第一台用 `--ram-gb 48 --keep-gb 2`；第二台拿掉 `--devices 0+1`，改用 `--expert-gb 10.3`；兩台都用 `--seats 1 --ctx 131072`，也沒有開 `--pictures` 和 `--keep-dir`。沒有 `dense4.bin` 的話，兩台的 `--expert-gb` 都再減 0.4。
 
 ### 只有一台電腦
@@ -264,6 +267,7 @@ cargo build --release -p ds-cli
 |---|---|
 | `--draft` | 開啟「先猜，再檢查」 |
 | `--draft-temp 0.8` | 猜字時也帶一點隨機，猜對的比例比較高 |
+| `--draft-changes 檔案` | 指定小模型只載入哪些專家，範例是 `crates/ds-plan/data/drafter-kept.safetensors` |
 | `--pictures` | 開啟看圖片 |
 | `--counts 檔案` | 啟動時先把常用的專家放進顯示卡，範例是 `crates/ds-plan/data/deepseek-1214.counts` |
 | `--keep-gb` | 用幾 GB 的記憶體保留對話 |
@@ -283,7 +287,7 @@ cargo build --release -p ds-cli
 
 「有多快」前兩張表（寫回答、預填充）裡的速度，是開著 `--draft`、`--draft-temp 0.8` 和上面這張表的前五項量的。其中「100 萬 token」是較早的版本，沒有開 `--read-bytes`。
 
-開著 `--route-sub`、`--miss-skip`、`--read-sub` 和 `--dense`，做 400 題 MMLU-Pro（各科選擇題測驗），答對 85.5%。這個分數只測過一次，沒有和不開選項時比較。
+開著 `--route-sub`、`--miss-skip`、`--read-sub` 和 `--dense`，做 400 題 MMLU-Pro（各科選擇題測驗），答對 85.5%。這個分數只用舊版測過一次，沒有和不開選項時比較。0.0.4 版拿 3.7 萬 token 的文章，看模型給正確的下一個 token 多高的機率，開著 `--route-sub`、`--miss-skip` 和新的計算方式，和都不開時量不出差別（中文、英文、程式碼分開看也一樣）。
 
 完整的選項清單在 `dsrs serve --help`、`dsrs worker --help` 和 `dsrs gpu-generate --help`。
 

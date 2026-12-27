@@ -128,6 +128,105 @@ fn kernels_match_ds_quant() {
     }
 }
 
+/// The kernels with 16 bits: right, the same bits from both kinds, and for a row alone as beside others.
+#[test]
+fn fine_kernels_match_ds_quant() {
+    if !fine::there() {
+        return println!("not on this CPU");
+    }
+    let mut r = Rng(5);
+    for fmt in FMTS {
+        let [fast, slow] = fine::row_fns(fmt).unwrap();
+        for k in [256, 2304, 5120, 8192] {
+            let (nb, rb) = (k / 256, fmt.row_bytes(k).unwrap());
+            let mut m = r.blocks(fmt, 60 * k);
+            // The first row: all bits set but those of the block's scale, that is the largest scales, all signs, the entries at the end of the tables. The second one: with the
+            // largest magnitudes there are. Times a row of equal values every product is as large as it gets
+            let top = |g: &[u64]| (0..g.len()).max_by_key(|&i| g[i].to_le_bytes().iter().map(|&b| b as u32).sum::<u32>()).unwrap();
+            for (n, row) in m.chunks_exact_mut(rb).take(2).enumerate() {
+                for b in row.chunks_exact_mut(fmt.block_bytes()) {
+                    b.fill(0xff);
+                    match fmt {
+                        IQ1M => (0..4).for_each(|i| b[49 + 2 * i] = 0x1f),
+                        _ => b[1] = 0x10,
+                    }
+                    if n == 1 && fmt == QuantFormat::IQ2XXS {
+                        (0..8).for_each(|i| b[2 + 8 * i..][..4].fill(top(&ds_quant::tables::IQ2XXS_GRID) as u8));
+                    } else if n == 1 && fmt == QuantFormat::IQ2XS {
+                        (0..32).for_each(|i| b[2 + 2 * i..][..2].copy_from_slice(&(top(&ds_quant::tables::IQ2XS_GRID) as u16 | 127 << 9).to_le_bytes()));
+                    }
+                }
+            }
+            let mut x: Vec<Vec<f32>> = (0..4).map(|_| r.values(k)).collect();
+            x[1].fill(-3.0);
+            x[2][..k.min(300)].fill(0.0);
+            let round = |x: &Vec<f32>| {
+                let mut q = vec![0i16; k];
+                // SAFETY: a block of 256 each, and the CPU has the instructions.
+                let d: Vec<f32> = (0..nb).map(|b| unsafe { fine::round256(x[256 * b..].as_ptr(), q[256 * b..].as_mut_ptr()) }).collect();
+                (q, d)
+            };
+            let q: Vec<(Vec<i16>, Vec<f32>)> = x.iter().map(round).collect();
+            for (x, (q, d)) in x.iter().zip(&q) {
+                for (i, (&x, &q)) in x.iter().zip(q).enumerate() {
+                    let step = d[i / 256];
+                    assert!((q as f32 * step - x).abs() <= 0.51 * step && q.unsigned_abs() <= 32767, "{x} -> {q} x {step}");
+                }
+            }
+            let acts: Vec<Act> = x.iter().zip(&q).map(|(x, (q, d))| Act { x: x.as_ptr(), q: q.as_ptr() as *const i8, qd: d.as_ptr() }).collect();
+            let mut w = vec![0.0f32; k];
+            for row in m.chunks_exact(rb) {
+                decode_blocks(fmt, row, &mut w).unwrap();
+                let mut alone = [0.0f32; 4];
+                for t in 0..4 {
+                    // SAFETY: one activation of k values and a whole row.
+                    unsafe { fast[0](row.as_ptr(), nb, &acts[t], &mut alone[t]) };
+                    let (s, n) = (0..k).fold((0.0f64, 0.0f64), |(s, n), i| {
+                        let p = w[i] as f64 * q[t].0[i] as f64 * q[t].1[i / 256] as f64;
+                        (s + p, n + p.abs())
+                    });
+                    assert!((alone[t] as f64 - s).abs() <= 1e-6 * n, "{fmt} k {k}: {} for {s}", alone[t]);
+                }
+                for f in [&fast, &slow] {
+                    for t in 1..=4 {
+                        let mut out = [0.0f32; 4];
+                        // SAFETY: t activations.
+                        unsafe { f[t - 1](row.as_ptr(), nb, acts.as_ptr(), out.as_mut_ptr()) };
+                        assert!((0..t).all(|i| out[i].to_bits() == alone[i].to_bits()), "{fmt} k {k}, {t} rows: {out:?} and alone {alone:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn odd_values_are_rounded_as_they_should() {
+    if !fine::there() {
+        return;
+    }
+    let round = |x: &[f32; 256]| {
+        let mut q = [7i16; 256];
+        // SAFETY: a block, and the CPU has the instructions.
+        let d = unsafe { fine::round256(x.as_ptr(), q.as_mut_ptr()) };
+        (d, q)
+    };
+    let mut x = [0.0f32; 256];
+    assert_eq!(round(&x), (0.0, [0; 256]));
+    (x[3], x[4], x[200]) = (-2.0, 1.0, 0.0001);
+    let (d, q) = round(&x);
+    assert_eq!((q[3], q[4], q[200], d), (-32767, 16384, 2, 2.0 / 32767.0)); // 16383.5 rounds to even
+    x[5] = f32::MAX;
+    assert_eq!(round(&x).1[5], 32767);
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        x[77] = bad;
+        assert!(round(&x).0.is_nan(), "{bad}");
+    }
+    let mut x = [0.0f32; 256];
+    x[0] = 1e-44; // too small for a scale
+    assert_eq!(round(&x), (0.0, [0; 256]));
+}
+
 #[test]
 fn quant256_is_q8k() {
     let mut x = [0.0f32; 256];
@@ -190,8 +289,10 @@ fn whole_call_matches_plain_code() {
         for l in &mut lanes {
             let mut out = vec![1.0f32; rows * 768];
             l.run(&x, &picks, Arith::Exact, &mut out).unwrap();
-            let err = out.iter().zip(&want).map(|(a, b)| (*a as f64 - b).powi(2)).sum::<f64>().sqrt();
-            assert!(err <= 2e-6 * norm, "round {round} {:?}: {err:.2e} of {norm:.2e}", l.cfg.isa);
+            let off = |out: &[f32]| out.iter().zip(&want).map(|(a, b)| (*a as f64 - b).powi(2)).sum::<f64>().sqrt();
+            assert!(off(&out) <= 2e-6 * norm, "round {round} {:?}: {:.2e} of {norm:.2e}", l.cfg.isa, off(&out));
+            l.run(&x, &picks, Arith::Fine, &mut out).unwrap();
+            assert!(off(&out) <= 2e-4 * norm, "round {round} {:?}, 16 bits: {:.2e} of {norm:.2e}", l.cfg.isa, off(&out));
         }
     }
 }
@@ -216,7 +317,7 @@ fn an_expert_in_two_parts() {
             for rows in [1, 3, 8] {
                 let x = r.values(rows * DIM);
                 let w: Vec<f32> = (0..rows).map(|t| [0.7, 0.0, 0.25][t % 3]).collect();
-                for arith in [Arith::Exact, Arith::Q8] {
+                for arith in [Arith::Exact, Arith::Q8, Arith::Fine] {
                     let (mut one, mut two) = (vec![0.0; x.len()], vec![0.0; x.len()]);
                     lane.run(&x, &[Pick::new(all.view(), &w), Pick::new(all.view(), &w[..1])], arith, &mut one).unwrap();
                     lane.run(&x, &[Pick::split(first.view(), rest.view(), &w), Pick::new(all.view(), &w[..1])], arith, &mut two).unwrap();
@@ -273,7 +374,7 @@ fn stress() {
             let rows = 1 + r.below(8);
             let x = r.values(rows * 768);
             let picks = random_picks(&mut r, &ex, rows);
-            let arith = if i % 2 == 0 { Arith::Exact } else { Arith::Q8 };
+            let arith = [Arith::Exact, Arith::Q8, Arith::Fine][i % 3];
             let mut out = vec![0.0; x.len()];
             one.run(&x, &picks, arith, &mut out).unwrap();
             (x, picks, arith, out)
@@ -286,6 +387,16 @@ fn stress() {
         for _ in 0..100 {
             calls += 1;
             let (x, picks, arith, want) = &cases[r.below(cases.len())];
+            // the threads fetch some weights ahead: those of this call or others, or of an expert that is gone by then
+            match r.below(6) {
+                0 => picks.iter().for_each(|p| l.ahead(p)),
+                1 => (0..r.below(12)).for_each(|_| l.ahead(&Pick::new(ex[r.below(ex.len())].view(), &[1.0]))),
+                2 => {
+                    let gone = Own { gate: vec![1; 1 << 20], up: vec![1; 1 << 20], down: vec![1; 1 << 20], gu: IQ1M, d: IQ1M };
+                    l.ahead(&Pick::split(gone.view(), gone.view(), &[1.0]));
+                }
+                _ => {}
+            }
             // SAFETY: the experts outlive the loop and no ticket is leaked.
             let mut t = unsafe { l.start(x, picks, *arith).unwrap() };
             match r.below(8) {
@@ -379,7 +490,7 @@ fn real_experts() {
     // whole calls against ds-ref: picks of T positions, weights as routed
     let new = |threads| Lane::new(LaneConfig { threads, clamp: lim, dim, ff, ..Default::default() }).unwrap();
     let (mut lane, mut lane1) = (new(4), new(1));
-    let (mut e_ref, mut m_ref, mut e_moe, mut e_q8, mut calls) = (0.0f64, 0.0f64, 0.0f64, Vec::new(), 0);
+    let (mut e_ref, mut m_ref, mut e_moe, mut e_q8, mut e_fine, mut calls) = (0.0f64, 0.0f64, 0.0f64, Vec::new(), Vec::new(), 0);
     for l in 0..m.cfg.n_layers {
         let xs: Vec<Vec<f32>> = (0..8).map(|p| ffn_in(l, p)).collect();
         let t = [1, 2, 3, 4, 8][l % 5];
@@ -401,8 +512,8 @@ fn real_experts() {
             lane.run(&x, &picks, a, &mut out).unwrap();
             out
         };
-        let (got, q8) = (run(&mut lane, Arith::Exact), run(&mut lane, Arith::Q8));
-        assert!(got == run(&mut lane1, Arith::Exact) && q8 == run(&mut lane1, Arith::Q8), "thread count changes layer {l}");
+        let (got, q8, fine) = (run(&mut lane, Arith::Exact), run(&mut lane, Arith::Q8), run(&mut lane, Arith::Fine));
+        assert!(got == run(&mut lane1, Arith::Exact) && q8 == run(&mut lane1, Arith::Q8) && fine == run(&mut lane1, Arith::Fine), "thread count changes layer {l}");
         calls += 1;
         for p in 0..t {
             let mat = |b: &[u8], fmt, k, rows| mat::Mat { fmt, k, rows, data: std::sync::Arc::new(b.to_vec()), off: 0 };
@@ -419,6 +530,7 @@ fn real_experts() {
             let e = rel(g, &want);
             (e_ref, m_ref) = (e_ref.max(e.0), m_ref.max(e.1));
             e_q8.push((rel(&q8[p * dim..][..dim], &want).0, own[0].gu.name(), own[0].d.name()));
+            e_fine.push(rel(&fine[p * dim..][..dim], &want).0);
             // and with the shared expert added: the MoE output of the forward pass itself
             let b = &m.blocks[l];
             let gu = mat::matvec_many(&[(&b.sh_gate, &xs[p]), (&b.sh_up, &xs[p])]);
@@ -436,8 +548,11 @@ fn real_experts() {
         v.sort_by(f64::total_cmp);
         println!("q8 rel L2 {}/{}: median {:.4}, max {:.4} ({} rows)", k.0, k.1, v[v.len() / 2], v[v.len() - 1], v.len());
     }
+    e_fine.sort_by(f64::total_cmp);
+    let (mid, most) = (e_fine[e_fine.len() / 2], e_fine[e_fine.len() - 1]);
+    println!("16 bits: rel L2 median {mid:.1e}, max {most:.1e}");
     assert_eq!(kinds.len(), 8);
-    assert!(e_ref < 1e-5 && m_ref < 1e-5 && e_moe < 1e-5);
+    assert!(e_ref < 1e-5 && m_ref < 1e-5 && e_moe < 1e-5 && most < 2e-4);
 
     // every row of 200 experts (5 a layer) against ds-quant: 8 real inputs, T = 1, 2, 3, 4 and 4 + 4
     let chosen: Vec<usize> = (0..m.cfg.n_layers)

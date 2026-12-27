@@ -16,12 +16,15 @@
 //!
 //! On its way a read can take out states of the conversation (state.rs): the window rows of the layers up to the last KV source at every
 //! [`POINT`]-th position.
+//!
+//! A read can also hold several texts, one behind the other, each for itself (whole.rs, [`Stage::texts`]). A slice is of one text then, and has the positions in it: a text finds only its own window rows,
+//! because the rows of a layer are made text after text and a new text looks back to none, and only its own compressed rows, because it is given the place where they begin. Every row goes through every layer.
 
 use crate::dense::Maker;
 use crate::experts::{Experts, Locked, Places};
 use crate::help::{self, ByCpu, Helper};
 use crate::remote::CANCELLED;
-use crate::rows::{Piece, Streams, PIECE};
+use crate::rows::{Piece, Streams, Taken, PIECE};
 use crate::PictureRows;
 use crate::stage::{Card, Stage, D, HC, RING, TAPPED};
 use ds_cuda::comp::KvSource;
@@ -137,6 +140,22 @@ fn points(p: usize, s: usize) -> impl Iterator<Item = usize> {
     ((p + 1).next_multiple_of(POINT)..=p + s).step_by(POINT).map(move |q| q.max(first)).filter(move |&q| q <= p + s)
 }
 
+/// Where the text of position `p` begins, and where the next one does. `texts`: first positions of the texts of a read; empty: it is all one conversation.
+fn text_of(texts: &[usize], p: usize) -> (usize, usize) {
+    let i = texts.partition_point(|&t| t <= p);
+    (if i == 0 { 0 } else { texts[i - 1] }, texts.get(i).copied().unwrap_or(usize::MAX))
+}
+
+/// The rows from `from` to `to` in slices of at most `size`, each of one text.
+fn slices(texts: &[usize], from: usize, to: usize, size: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let mut p = from;
+    std::iter::from_fn(move || {
+        let at = p;
+        p = to.min(p + size).min(text_of(texts, p).1);
+        (at < to).then(|| (at, p - at))
+    })
+}
+
 /// Packed compressed rows and index keys of a KV source.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceBytes {
@@ -232,7 +251,8 @@ pub(crate) fn read_soon(stages: &mut [Stage], seat: usize, tokens: &[u32]) -> Re
 pub(crate) fn read_rest(stages: &mut [Stage], seat: usize, tokens: &[u32], mut o: ReadOut) -> Result<Option<ReadOut>, String> {
     let r = (|| {
         if !stages.iter().all(|s| s.read_waits(seat, tokens)) {
-            stages.iter_mut().try_for_each(|s| s.read_begin(seat, tokens, SLICES[0], false).map(|_| ()))?;
+            let block = SLICES[0].max(o.pre.len() / HC);
+            stages.iter_mut().try_for_each(|s| s.read_begin(seat, tokens, block, false).map(|_| ()))?;
         }
         if let [s] = &mut *stages {
             let rows = o.pre.len() / HC;
@@ -409,14 +429,14 @@ struct Ahead {
 impl Ahead {
     /// For each Engram layer number of `which`, the rows of the blocks of a read in order, each block in one piece: putting it together takes 0.1 s for
     /// 32,768 positions. The SSD first serves the layer that comes first: the next one waits until that one has the rows of the first block.
-    fn start(host: &Arc<Model>, table: &Arc<RowReader>, which: &[usize], tokens: &Arc<Vec<u32>>, blocks: &[Range<usize>]) -> Result<Vec<Ahead>, String> {
+    fn start(host: &Arc<Model>, table: &Arc<RowReader>, which: &[usize], tokens: &Arc<Vec<u32>>, texts: &Arc<Vec<usize>>, blocks: &[Range<usize>]) -> Result<Vec<Ahead>, String> {
         const POSITIONS: usize = 1024;
         let mut gate: Option<Receiver<()>> = None;
         let mut start = |li: usize| {
             let (tx, rows) = sync_channel(1);
             let (open, next) = sync_channel::<()>(0);
             let before = gate.replace(next);
-            let (host, table, tokens, blocks) = (host.clone(), table.clone(), tokens.clone(), blocks.to_vec());
+            let (host, table, tokens, texts, blocks) = (host.clone(), table.clone(), tokens.clone(), texts.clone(), blocks.to_vec());
             let _wanted = Arc::new(());
             let wanted = _wanted.clone();
             std::thread::Builder::new()
@@ -427,7 +447,11 @@ impl Ahead {
                     for b in blocks {
                         let mut all = Vec::with_capacity(b.len() * ENG);
                         let r = b.clone().step_by(POSITIONS).try_for_each(|a| {
-                            let some: Vec<_> = (a..(a + POSITIONS).min(b.end)).flat_map(|p| host.hash.rows(li, &tokens, p)).collect();
+                            let rows = |p: usize| {
+                                let text = text_of(&texts, p).0;
+                                host.hash.rows(li, &tokens[text..], p - text)
+                            };
+                            let some: Vec<_> = (a..(a + POSITIONS).min(b.end)).flat_map(rows).collect();
                             all.extend(table.start_bulk(&some).and_then(|t| table.wait(t)).map_err(|e| e.to_string())?);
                             if Arc::strong_count(&wanted) == 1 { Err(String::new()) } else { Ok(()) }
                         });
@@ -518,6 +542,8 @@ struct Side {
 pub(crate) struct Job {
     seat: usize,
     span: Span,
+    /// First positions of its texts, if it is several.
+    texts: Arc<Vec<usize>>,
     /// Most rows of a block and of a slice.
     block: usize,
     slice: usize,
@@ -717,6 +743,9 @@ struct Pass<'a> {
     pictures: Vec<u8>,
     seat: usize,
     span: Span,
+    texts: Arc<Vec<usize>>,
+    /// Where all rows leave the taps, and the first one of the block.
+    left: Option<(Arc<Taken>, usize)>,
     slice: usize,
     pointed: usize,
     /// For each card the hidden units of an expert, by layer.
@@ -744,9 +773,8 @@ struct Ran {
 }
 
 impl Pass<'_> {
-    fn slices(&self, from: usize, to: usize) -> impl Iterator<Item = (usize, usize)> {
-        let size = self.slice;
-        (from..to).step_by(size).map(move |p| (p, (to - p).min(size)))
+    fn slices(&self, from: usize, to: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        slices(&self.texts, from, to, self.slice)
     }
 
     /// Bring the block to the first layer. Returns the first row that comes with a choice.
@@ -812,7 +840,15 @@ impl Pass<'_> {
                     return Err(CANCELLED.into());
                 }
                 let p = a.max(span.end.saturating_sub(TAP_ROWS)).min(z);
-                if let Some(tap) = TAPPED.iter().position(|&t| t == l).filter(|_| p < z) {
+                let tap = TAPPED.iter().position(|&t| t == l);
+                if let (Some(tap), Some((left, at))) = (tap, &self.left) {
+                    let (x, (v, s)) = (j.ws.val(Val::XFfn).0, left.at(tap, *at));
+                    unsafe {
+                        read::tap(j.at.h, x, n, STREAM)?;
+                        j.ws.sum_out(x, v, s, n, STREAM)?;
+                    }
+                }
+                if let Some(tap) = tap.filter(|_| p < z) {
                     let x = j.ws.val(Val::XFfn).0;
                     f.out.taps[tap] = vec![0.0; (z - p) * D];
                     unsafe {
@@ -832,6 +868,7 @@ impl Pass<'_> {
             let ring = card.ring(i, self.seat)?;
             let ratio = layer.cfg.ratio;
             let src = if ratio > 0 { card.reader.store(l).map(|s| s.1.at(self.seat)) } else { None };
+            let src = |p: usize| src.map(|s| s.from_row(text_of(&self.texts, p).0 / ratio));
             let at = j.at;
             let sl = |p: usize, s: usize| Slice {
                 h: row(at.h, p - a, ROW),
@@ -839,18 +876,18 @@ impl Pass<'_> {
                 engram: if engram { row(at.eng, p - a, ENG) } else { std::ptr::null() },
                 picture: at.pictures.map_or(std::ptr::null(), |f| row(f, p - a, 1) as _),
                 s,
-                p0: p,
+                p0: p - text_of(&self.texts, p).0,
                 at: p - a,
             };
             let (keeps, makes) = (span.keeps(l).clamp(a, z), span.makes(l).clamp(a, z));
             unsafe {
                 if l == span.src {
                     for (p, s) in self.slices(a, keeps) {
-                        j.ws.rows_only(layer, std::ptr::null_mut(), src.as_ref(), &sl(p, s), STREAM)?;
+                        j.ws.rows_only(layer, std::ptr::null_mut(), src(p).as_ref(), &sl(p, s), STREAM)?;
                     }
                 }
                 for (p, s) in self.slices(keeps, makes) {
-                    j.ws.rows_only(layer, ring, src.as_ref(), &sl(p, s), STREAM)?;
+                    j.ws.rows_only(layer, ring, src(p).as_ref(), &sl(p, s), STREAM)?;
                 }
                 if makes == z {
                     continue;
@@ -859,7 +896,7 @@ impl Pass<'_> {
                     m.begin(l, &j.ws)?;
                 }
                 for (p, s) in self.slices(makes, z) {
-                    let c = at.choice.map(|c| c.from_row(p - a)).filter(|_| ratio > 0);
+                    let (src, c) = (src(p), at.choice.map(|c| c.from_row(p - a)).filter(|_| ratio > 0));
                     match self.meet {
                         None => j.ws.part_a(layer, ring, src.as_ref(), c.as_ref(), &sl(p, s), STREAM)?,
                         Some(m) => {
@@ -975,12 +1012,10 @@ fn row(p: *mut c_void, n: usize, bytes: usize) -> *mut c_void {
 }
 
 impl Stage {
-    fn span(&self, p0: usize, end: usize) -> Span {
-        let (mut src, layers) = self.cards[0].reader.span;
-        if self.maker.is_some() {
-            src = layers; // every row goes through every layer
-        }
-        Span { p0, end, src, layers }
+    /// `every`: every row goes through every layer.
+    fn span(&self, p0: usize, end: usize, every: bool) -> Span {
+        let (src, layers) = self.cards[0].reader.span;
+        Span { p0, end, src: if every { layers } else { src }, layers }
     }
 
     /// Start to read `tokens` at the next positions of a seat, in blocks of at most `block` rows. Until [`Stage::read_end`] no window of
@@ -1003,17 +1038,30 @@ impl Stage {
 
     /// `soon`: as [`Stage::read_soon`], which gets None if nothing is done.
     fn begin(&mut self, seat: usize, tokens: &[u32], block: usize, points: bool, soon: bool) -> Result<Option<Vec<Range<usize>>>, String> {
+        let texts = Arc::new(std::mem::take(&mut self.texts));
+        let every = self.maker.is_some() || !texts.is_empty();
         let s = self.seats.get(seat).ok_or("no such seat")?;
         let (p0, end) = (s.pos, s.pos + tokens.len());
         if self.job.is_some() || tokens.is_empty() || block == 0 {
             return Err("one read at a time, of at least one row".into());
         }
+        // two positions share a compressed row in some layers
+        if texts.first().is_some_and(|&t| t != p0) || texts.windows(2).any(|t| t[0] >= t[1]) || texts.iter().any(|t| t % 2 == 1 || *t >= end) {
+            return Err("the texts of a read begin at even positions, the first one where the read does".into());
+        }
         if end > self.max_pos {
             return Err(format!("context full: position {end} of {}", self.max_pos));
         }
         let t0 = Instant::now();
-        let span = self.span(p0, end);
+        let span = self.span(p0, end, every);
         let src = span.src;
+        self.left = None;
+        if !texts.is_empty() && self.layers.end == span.layers {
+            if self.layers.start > TAPPED[0] {
+                return Err("a read of whole texts wants all taps from one stage".into());
+            }
+            self.left = Some(Arc::new(Taken::new(tokens.len())?));
+        }
         // the rows that a layer makes look back 127 positions: to rows from before the read, or to ones the read itself keeps
         if self.layers.end > src && !s.sees(span.makes(self.layers.start.max(src))) {
             return Err(format!("a read of {} rows is too short for the state at position {p0}: window rows are missing", tokens.len()));
@@ -1094,8 +1142,8 @@ impl Stage {
         let lend = !soon && !kept;
         // the largest block and slice that fit the slots which can be lent, but never more than half of the VRAM for experts
         let mut free = if lend { self.experts.lendable()?.min(self.experts.vram_bytes() / 2) } else { 0 };
-        if self.maker.is_some() {
-            free = 0; // it needs the text in one block, which gets memory of its own then
+        if every {
+            free = 0; // the block gets memory of its own then, and stays in one piece: the maker of matrices needs that, and other blocks follow this one
         }
         let mut size = None;
         let mut b = most;
@@ -1171,11 +1219,11 @@ impl Stage {
         let several = cuts.len() > 1 && self.layers.start == 0 && self.pictures.is_empty();
         let all = Arc::new(if several || !engram.is_empty() { st.tokens.clone() } else { Vec::new() });
         let engram = match &self.engram {
-            Some(t) if !engram.is_empty() => Ahead::start(&self.host, t, &engram, &all, &cuts)?,
+            Some(t) if !engram.is_empty() => Ahead::start(&self.host, t, &engram, &all, &texts, &cuts)?,
             _ => Vec::new(),
         };
         let entries = several.then(|| Entries::start(&self.host, &all, &cuts)).transpose()?;
-        self.job = Some(Job { seat, span, block: b, slice: s, sides, meet, lent, engram, entries, pointed, going: None, begun: false, running: false });
+        self.job = Some(Job { seat, span, texts, block: b, slice: s, sides, meet, lent, engram, entries, pointed, going: None, begun: false, running: false });
         self.read_times.room += t0.elapsed().as_secs_f64();
         Ok(Some(cuts))
     }
@@ -1259,6 +1307,7 @@ impl Stage {
         };
         let each = 0..self.layers.len();
         let picture = |&t: &u32| (Some(t) == self.host.hash.picture) as u8;
+        let left = self.left.clone().map(|l| (l, b.start - j.span.p0));
         Ok(Pass {
             layers: self.layers.clone(),
             pictures: if enters { tokens.iter().map(picture).collect() } else { Vec::new() },
@@ -1268,6 +1317,8 @@ impl Stage {
             start,
             seat: j.seat,
             span: j.span,
+            texts: j.texts.clone(),
+            left,
             slice: j.slice,
             pointed: j.pointed,
             units: (0..self.cards.len()).map(|k| each.clone().map(|i| self.experts.units(k, i)).collect()).collect(),
@@ -1330,8 +1381,12 @@ impl Stage {
         g.next += 1;
         if g.next < self.layers.len() {
             drop(pass);
-            // its page-locked rows may still be on their way to the card
-            g.input = if let Input::Rows(o) = input { Some(o) } else { None };
+            // Its page-locked rows may still be on their way to the card. Not after the second layer, whose experts have waited for all that came before them: whole texts are so many rows that the next
+            // block should get their memory.
+            g.input = match input {
+                Input::Rows(o) if g.next < 2 || j.texts.is_empty() => Some(o),
+                _ => None,
+            };
             j.going = Some(g);
             return Ok(None);
         }
@@ -1457,6 +1512,15 @@ impl Stage {
             Ok(v)
         };
         if next == span.layers {
+            if let Some(left) = &self.left {
+                let (x, (v, s)) = (ws.val(Val::XFfn).0, left.at(TAPS, a - span.p0));
+                // SAFETY: all rows of the block, and room for them; the last layer is done with its input.
+                unsafe {
+                    read::mix(at.h, at.pre, x, z - a, STREAM)?;
+                    ws.sum_out(x, v, s, z - a, STREAM)?;
+                    read::wait(STREAM)?;
+                }
+            }
             if z == span.end {
                 let (mut h, mut pre) = (vec![0f32; HC * D], [0f32; HC]);
                 // SAFETY: the last row of the block.
@@ -1688,6 +1752,18 @@ mod tests {
             assert!(v[0].start == a && v[v.len() - 1].end == z && v.windows(2).all(|w| w[0].end == w[1].start), "{a}..{z} by {size}: {v:?}");
             assert!(v.iter().all(|b| !b.is_empty() && b.len() <= size) && (size < 2 || v[1..].iter().all(|b| b.start % 2 == 0)));
         }
+    }
+
+    #[test]
+    fn a_slice_is_of_one_text() {
+        let all = |texts: &[usize], from, to, size| slices(texts, from, to, size).collect::<Vec<_>>();
+        assert_eq!(all(&[], 3, 12, 4), [(3, 4), (7, 4), (11, 1)]);
+        assert_eq!(all(&[], 5, 5, 4), []);
+        assert_eq!(all(&[0, 6, 8], 0, 20, 4), [(0, 4), (4, 2), (6, 2), (8, 4), (12, 4), (16, 4)]);
+        // a block that begins in the middle of a text
+        assert_eq!(all(&[0, 6, 8], 7, 9, 4), [(7, 1), (8, 1)]);
+        assert_eq!([0, 5, 6, 7, 8, 100].map(|p| text_of(&[0, 6, 8], p)), [(0, 6), (0, 6), (6, 8), (6, 8), (8, usize::MAX), (8, usize::MAX)]);
+        assert_eq!(text_of(&[], 100), (0, usize::MAX));
     }
 
     #[test]

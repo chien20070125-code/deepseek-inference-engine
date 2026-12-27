@@ -199,7 +199,7 @@ fn main() {
     let fast = cores.iter().filter(|c| Some(c.1) == cores.first().map(|c| c.1)).count();
     println!("{} logical CPUs ({fast} of the highest class), kernels {isa:?}, busy before the run: {:.0}%", cores.len(), 100.0 * load());
     println!("{} experts ({} .. {}), {} type mixes, {:.1} MB, {per_call} experts a call, median of {reps}{}", exps.len(), exps[0].name, exps[exps.len() - 1].name, kinds.len(), total as f64 / 1e6, if pin { ", pinned, fastest cores first" } else { "" });
-    println!("threads rows | exact ms/expert   GB/s  of read | q8 ms/expert   GB/s  of read | plain read GB/s");
+    println!("threads rows | exact ms/expert   GB/s  of read | q8 ms/expert   GB/s  of read | fine ms/expert  GB/s  of read | plain read GB/s");
     let mut rng = Rng(88172645463325252);
     let x: Vec<f32> = (0..8 * DIM).map(|_| (0..4).map(|_| (rng.next() >> 40) as f32 / (1u64 << 24) as f32 - 0.5).sum()).collect();
     for &th in &threads {
@@ -211,14 +211,14 @@ fn main() {
         let mut lane = Lane::new(cfg).unwrap_or_else(|e| die(e));
         for &t in &rows {
             let mut out = vec![0.0f32; t * DIM];
-            let mut times = [vec![], vec![], vec![]];
+            let mut times = [vec![], vec![], vec![], vec![]];
             let w = &[0.25; 8][..t];
             let picks: Vec<Pick> = if halves.is_empty() { exps.iter().map(|e| Pick::new(e.view(), w)).collect() } else { halves.iter().map(|[a, b]| Pick::split(a.view(), b.view(), w)).collect() };
             let calls: Vec<&[Pick]> = picks.chunks(per_call).collect();
-            // the three kinds take turns, so that a busy moment of the machine hits them alike; the first round warms up
+            // the kinds take turns, so that a busy moment of the machine hits them alike; the first round warms up
             for rep in 0..reps + 1 {
                 for (k, times) in times.iter_mut().enumerate() {
-                    if k == 2 {
+                    if k == 3 {
                         let parts: Vec<&[u8]> = exps.iter().flat_map(|e| [&e.gate, &e.up, &e.down]).flat_map(|m| m.chunks(1 << 17)).collect();
                         let sink = AtomicU64::new(0);
                         let t0 = Instant::now();
@@ -232,7 +232,7 @@ fn main() {
                         }
                         continue;
                     }
-                    let arith = [Arith::Exact, Arith::Q8][k];
+                    let arith = [Arith::Exact, Arith::Q8, Arith::Fine][k];
                     let mut sum = 0.0;
                     for c in &calls {
                         let t0 = Instant::now();
@@ -248,10 +248,10 @@ fn main() {
                     }
                 }
             }
-            let [e, q, r] = times.each_mut().map(|t| median(t));
+            let [e, q, f, r] = times.each_mut().map(|t| median(t));
             let gb = total as f64 / 1e9;
             let show = |s: f64| format!("{:7.4}  {:7.1}  {:5.0}%", 1e3 * s / exps.len() as f64, gb / s, 100.0 * r / s);
-            println!("{th:7} {t:4} |        {} |     {} | {:7.1}", show(e), show(q), gb / r);
+            println!("{th:7} {t:4} |        {} |     {} |       {} | {:7.1}", show(e), show(q), show(f), gb / r);
         }
     }
     println!("busy after the run: {:.0}%", 100.0 * load());

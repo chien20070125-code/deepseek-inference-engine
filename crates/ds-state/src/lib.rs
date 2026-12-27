@@ -18,6 +18,7 @@ pub mod replay;
 pub mod seats;
 pub mod sha256;
 pub mod store;
+mod tree;
 pub mod unit;
 
 pub use keep::{Keep, KeepReport};

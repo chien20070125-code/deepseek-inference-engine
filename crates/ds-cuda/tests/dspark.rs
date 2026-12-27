@@ -61,6 +61,10 @@ impl Gpu {
     }
     /// The tokens `copies` get the rows of token `x` in the output matrix and in the Markov head, so that they are as good as it is.
     fn with_copies(drafts: usize, near: f32, x: u32, copies: &[u32]) -> Gpu {
+        Gpu::with_kept(drafts, near, x, copies, Default::default())
+    }
+    /// `kept`: only these experts are loaded.
+    fn with_kept(drafts: usize, near: f32, x: u32, copies: &[u32], kept: [Vec<usize>; 3]) -> Gpu {
         let dir = gguf();
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).expect("model dir").map(|e| e.unwrap().path()).collect();
         files.sort();
@@ -84,6 +88,7 @@ impl Gpu {
             seats: 2,
             drafts,
             near,
+            kept: kept.clone(),
         };
         let vocab = cfg.vocab;
         let copy = |mut b: Vec<u8>| {
@@ -362,6 +367,25 @@ fn fewer_drafts_are_the_first_ones() {
         g.g.time(0, 20).unwrap();
         println!("{n} drafts: draft graph {:.3} ms", (0..3).map(|_| g.g.time(0, 200).unwrap()).fold(f64::MAX, f64::min));
     }
+}
+
+/// Experts in another order change nothing, and one that is not loaded is never picked.
+#[test]
+#[ignore = "needs the model and the dumps"]
+fn experts_that_are_kept() {
+    let t = taps(60);
+    let run = |kept: [Vec<usize>; 3]| {
+        let mut g = Gpu::with_kept(5, 0.0, 0, &[], kept);
+        g.seed_all(&t);
+        let v: Vec<Draft> = (0..40).map(|i| g.draft(Y + 37 * i)).collect();
+        (v, g.g.weight_bytes)
+    };
+    let (all, bytes) = run(Default::default());
+    let turned: [Vec<usize>; 3] = std::array::from_fn(|b| (0..128).map(|e| (e * 37 + b) % 128).collect());
+    assert!(run(turned).0 == all);
+    let (few, less) = run(std::array::from_fn(|b| (0..48).map(|e| (e * 5 + b) % 128).collect()));
+    assert_eq!(bytes - less, 240 * 3 * 2304 * 160 * 17);
+    assert!(few != all && few.iter().all(|d| d.conf.iter().all(|c| (0.0..=1.0).contains(c))));
 }
 
 #[test]

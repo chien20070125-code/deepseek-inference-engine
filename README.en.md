@@ -107,6 +107,7 @@ These do **not** change what is being computed (beyond floating-point rounding),
 | `--expert-gb`, `--ram-gb` | VRAM and host memory for experts |
 | `--counts <file>` | which experts start in VRAM (`crates/ds-plan/data/deepseek-1214.counts` is an example) |
 | `--draft` | speculative windows; the full model checks every token |
+| `--draft-changes <file>` | which experts of the drafter are loaded (`crates/ds-plan/data/drafter-kept.safetensors` leaves out the rarely used ones: 2.7 GB of VRAM for 0.08 points of right first drafts) |
 | `--draft-temp f` | for sampled replies the drafts are drawn too, at f times the temperature of the request: more of them are right, and the distribution of the text stays the same |
 | `--seats`, `--ctx` | conversations at once, and the longest one |
 | `--keep-gb`, `--keep-dir` | kept conversations in memory, and on disk (**their text is then on the disk, not encrypted**); `--keep-dir worker` keeps them on the second PC, in the folder that `dsrs worker --keep-dir` names |
@@ -126,23 +127,23 @@ These **change the answers**. All are off unless you give them:
 
 The author's own measurements on the hardware above, both PCs over Thunderbolt, nothing else running. Yours will differ.
 
-Writing, tokens a second. Averages of 32 to 48 replies of 300 tokens each (8 to 12 behind a long conversation), sampled at temperature 1, with
+Writing, tokens a second. Averages of 16 to 24 replies of 300 tokens each (12 behind a long conversation), sampled at temperature 1, with
 `--draft --draft-temp 0.8 --route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --read-bytes --dense` (some of these change answers, see above):
 
 | | Chinese | English | code |
 |---|---|---|---|
-| a new conversation | 174 tok/s | 167 tok/s | 216 tok/s |
-| behind 30,000 tokens | 163 tok/s | 154 tok/s | 200 tok/s |
-| behind 240,000 tokens | 159 tok/s | 152 tok/s | 208 tok/s |
-| behind 460,000 tokens | 164 tok/s | 153 tok/s | 199 tok/s |
-| two new conversations at once, each | 133 tok/s | 122 tok/s | 156 tok/s |
+| a new conversation | 200 tok/s | 202 tok/s | 281 tok/s |
+| behind 33,000 tokens | 202 tok/s | 197 tok/s | 266 tok/s |
+| behind 220,000 tokens | 165 tok/s | 179 tok/s | 259 tok/s |
+| behind 430,000 tokens | 182 tok/s | 193 tok/s | 243 tok/s |
+| two new conversations at once, each | 167 tok/s | 158 tok/s | 200 tok/s |
 
-These are the speeds of version 0.0.2. Since that version a long conversation costs little speed; 0.0.1 is almost 20 % slower behind 300,000 tokens.
+These are the speeds of version 0.0.4 (with `--draft-changes`, see "The author's own settings"). The same questions in a new conversation with 0.0.2: 174, 167 and 216 tok/s. From one question to another the speed varies by 10 to 20 %.
 
-With the two commands under "Run", which use no option that changes answers, it writes (4 to 8 replies each): Chinese 134 tok/s, English 121 tok/s,
+With the two commands under "Run", which use no option that changes answers, version 0.0.2 writes (4 to 8 replies each; 0.0.4 was not measured this way): Chinese 134 tok/s, English 121 tok/s,
 code 144 tok/s; for each of two at once 111, 89 and 107 tok/s.
 
-Reading a prompt (prefill), with the options of the writing table, ordinary text that was never read before. Averages of 3 to 5 runs:
+Reading a prompt (prefill), with the options of the writing table, ordinary text that was never read before. Averages of 3 to 5 runs of version 0.0.2 (0.0.4 reads 33,000 tokens at 5,400 tok/s, 217,000 and 426,000 at 6,900 to 7,000):
 
 | new tokens | speed | time |
 |---|---|---|
@@ -154,11 +155,11 @@ Reading a prompt (prefill), with the options of the writing table, ordinary text
 
 After a restart, the next turn of a conversation of 24,000 tokens has its first token after 0.27 s (from the second PC's disk).
 
-With `--route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --dense`, 400 questions of MMLU-Pro came out 85.5 % right (thinking on, one run).
+With `--route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --dense`, 400 questions of MMLU-Pro came out 85.5 % right (thinking on, one run, an earlier version). Version 0.0.4 with `--route-sub`, `--miss-skip` and its new kernels against the same without them: no measurable difference in the likelihood of 37,000 tokens of text (-0.002 +- 0.002 nats a token; Chinese, English and code alike).
 
 ### On less hardware
 
-Every column was measured. The author owns only the hardware of the last column of the second table; the other set-ups were emulated on it: cards that are not in a set-up were left idle, and the surplus RAM was locked by another program. CPU and disks stayed the same.
+Measured with version 0.0.3, so the last column is slower than the table above. Every column was measured. The author owns only the hardware of the last column of the second table; the other set-ups were emulated on it: cards that are not in a set-up were left idle, and the surplus RAM was locked by another program. CPU and disks stayed the same.
 
 **One PC, cards of 16 GB**
 
@@ -207,7 +208,7 @@ What the tables show:
 | experts (all 120 tensors) | `IQ1_M` 60 + `IQ2_XXS` 42 + `IQ2_XS` 18 (132 GB) |
 | Engram table | `IQ4_NL` (110.6 GB), always on the disk |
 | drafter | 8.5 GB (its file) |
-| first PC | layers 0-19, experts: 16 GB on the RTX 5090, 63 GB in RAM |
+| first PC | layers 0-19, experts: 18.5 GB on the RTX 5090, 63 GB in RAM |
 | second PC | layers 20-39, experts: 11.8 GB each on the RTX 5080 and the RTX 5070 Ti, 48 GB in RAM |
 | conversations | two at once, up to a million tokens each |
 | accuracy | 85.5% of 400 questions of MMLU-Pro (one run, before `--read-bytes` existed) |
@@ -223,8 +224,8 @@ On the first PC:
 
 ```
 dsrs serve --listen 127.0.0.1:8095 --remote 192.0.2.2:27850 --remote-wait 120 --key-file link.key --gguf models/DeepSeek-V4.1-Flash ^
-     --seats 2 --ctx 1048576 --expert-gb 16 --ram-gb 70 --counts deepseek-1214.counts --draft --draft-temp 0.8 --route-sub 0.8 --miss-skip 0.16 ^
-     --read-sub 0.08 --read-bytes --read-from 48 --dense dense4.bin --pictures --keep-dir worker --keep-disk-gb 40
+     --seats 2 --ctx 1048576 --expert-gb 18.5 --ram-gb 70 --counts deepseek-1214.counts --draft --draft-changes drafter-kept.safetensors --draft-temp 0.8 --route-sub 0.8 --miss-skip 0.16 ^
+     --read-sub 0.08 --read-bytes --read-from 48 --dense dense4.bin --pictures --keep-dir worker --keep-disk-gb 400
 ```
 
 - `deepseek-1214.counts` is in the downloaded zip, and in the source as `crates/ds-plan/data/deepseek-1214.counts`.

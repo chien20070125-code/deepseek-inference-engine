@@ -7,6 +7,7 @@
 #include "layer.h"
 #include "comp.h"
 #include "trunk.h"
+#include "xs.h"
 #include "pdl.h"
 #include "stage.h"
 #include "await.h"
@@ -767,6 +768,8 @@ struct Ws {
     bool has_sp = false;
     DslFast fast = {};
     float *hc_part, *xr, *xsq, *xpart, *rope;  // work memory of trunk.cu
+    const void** blob;    // [TM][KE] XsArgs.blob for experts that the host names
+    uint32_t* turn;       // XsArgs.turn
     uint32_t* counter;
     std::vector<void*> all;  // buffers this workspace owns
 };
@@ -783,12 +786,15 @@ int32_t fmt_mv_ok(int fmt) {
     return fmt == DSC_Q5_K || fmt == DSC_Q4_K || fmt == DSC_IQ2_XXS || fmt == DSC_IQ2_XS || fmt == DSC_IQ1_M || fmt == F_Q8_0 || fmt == F_F32 || fmt == F_BF16;
 }
 
-// The same with row t of x at x + t * xs and row t of y at y + t * ys.
-int32_t matvec_at(int fmt, const void* w, const float* x, int xs, float* y, int ys, int rows, int k, int T, cudaStream_t s) {
-    if (xs == k && ys == rows) return matvec(fmt, w, x, y, rows, k, T, s);
+// The same with row t of x at x + t * xs and row t of y at y + t * ys. early: the weights are asked for while the kernel before, which makes x, still runs (pdl.h).
+int32_t matvec_at(int fmt, const void* w, const float* x, int xs, float* y, int ys, int rows, int k, int T, bool early, cudaStream_t s) {
+    const bool qk = fmt == DSC_Q5_K || fmt == DSC_Q4_K;
+    if (xs == k && ys == rows && !(early && qk)) return matvec(fmt, w, x, y, rows, k, T, s);
     const DscGemvJob j = {w, x, y};
-    return dsc_gemv_at(fmt, -1, &j, 1, rows, k, T, xs, ys, s);
+    return dsc_gemv_next(fmt, -1, &j, 1, rows, k, T, xs, ys, early, s);
 }
+// A product of the shared expert, beside the routed ones: with the kernels that need no shared memory and few registers, so that the others' blocks find room.
+int32_t beside(int fmt, const DscGemvJob* jobs, int n, int rows, int k, int T, cudaStream_t s) { return dsc_gemv(fmt, dsc_gemv_lanes(fmt, rows, k, T), jobs, n, rows, k, T, s); }
 
 int32_t hc_mix(const void* fn, int fmt, const float* scale, const float* base, const float* h, Ws* ws, float* out, int T, const DslWeights* w,
                cudaStream_t s) {
@@ -862,13 +868,13 @@ int32_t hc(const DslWeights* w, Ws* ws, int T, TrkHc a, const void* fn, int fmt,
     return trk_mix(&m, q);
 }
 // What the FFN half of a layer computed, to be added to the streams in DSL_MID.
-TrkHc ffn_out(const Ws* ws, int nch, const float* y_host, const uint32_t* n_miss, const TrkSwap* swap) {
+TrkHc ffn_out(const Ws* ws, int nch, const float* y_host, const uint32_t* n_miss, const uint32_t* here, const TrkSwap* swap) {
     TrkHc a = {};
     a.src = (const float*) ws->buf[DSL_MID];
     a.y = ws->shd;
     a.pmix = (const float*) ws->buf[DSL_F_MIX];
     a.dpart = ws->dpart; a.nch = nch; a.rw = (const float*) ws->buf[DSL_RW];
-    a.y_host = y_host; a.n_miss = n_miss;
+    a.y_host = y_host; a.n_miss = n_miss; a.here = here;
     if (swap) a.swap = *swap;
     return a;
 }
@@ -927,6 +933,8 @@ extern "C" int32_t dsl_ws_create2(int32_t max_pos, int32_t win_rows, int32_t rin
         r = r ? r : allocf(w, &w->xsq, (uint64_t) TM * TRK_BLOCKS);
         r = r ? r : allocf(w, &w->xpart, (uint64_t) TM * 4 * (QL + 3 * HD + 32));  // q_a, kv; compressor kv and gate, head weights of the indexer
         r = r ? r : allocf(w, &w->rope, TRK_ROPE);
+        r = r ? r : allocf(w, &w->blob, (uint64_t) TM * KE);
+        r = r ? r : allocf(w, &w->turn, 1);
         r = r ? r : allocf(w, &w->counter, 1);
         r = r ? r : alloc(w, (void**) &w->step, sizeof(DslStep));
         if (r) { dsl_ws_destroy(w); return r; }
@@ -1065,7 +1073,7 @@ int32_t part_a(const DslWeights* w, Ws* ws, int T, const DslStep* st, const RowC
     if (f.on) {
         if (!f.rope) CKD(trk_rope(w->freqs, st, ws->rope, T, s));
         if (f.left_nch) {
-            first = ffn_out(ws, f.left_nch, f.y_host, f.n_miss, f.swap ? f.swap + 2 : nullptr);
+            first = ffn_out(ws, f.left_nch, f.y_host, f.n_miss, f.here, f.swap ? f.swap + 2 : nullptr);
             first.dst = (float*) h;
         } else first.src = h;
         first.tap = f.tap;
@@ -1132,7 +1140,7 @@ int32_t part_a(const DslWeights* w, Ws* ws, int T, const DslStep* st, const RowC
         CK(cudaGetLastError());
     }
     // 4. q up + rope
-    CKD(matvec_at(w->fmt_q_b, w->q_b, B(DSL_QR), QL, B(DSL_Q), QB, nh * HD, QL, T, s));
+    CKD(matvec_at(w->fmt_q_b, w->q_b, B(DSL_QR), QL, B(DSL_Q), QB, nh * HD, QL, T, f.on, s));
     if (!f.on) {
         k_rope_q<<<dim3(2, T), 1024, 0, s>>>(B(DSL_Q), w->freqs, st);
         CK(cudaGetLastError());
@@ -1167,10 +1175,10 @@ int32_t part_a(const DslWeights* w, Ws* ws, int T, const DslStep* st, const RowC
         const size_t rowb = (size_t) OGIN / bv * bb;
         DscGemvJob jobs[OG];
         for (int g = 0; g < og; ++g) jobs[g] = {(const uint8_t*) w->out_a + (size_t) g * OL * rowb, B(DSL_O) + g * OGIN, ws->oa + g * OL};
-        CKD(dsc_gemv_at(w->fmt_out_a, -1, jobs, og, OL, OGIN, T, QB, OG * OL, s));
+        CKD(dsc_gemv_next(w->fmt_out_a, -1, jobs, og, OL, OGIN, T, QB, OG * OL, f.on, s));
     }
     // 10. output
-    CKD(matvec_at(w->fmt_out_b, w->out_b, ws->oa, OG * OL, B(DSL_ATTN_OUT), D, D, og * OL, T, s));
+    CKD(matvec_at(w->fmt_out_b, w->out_b, ws->oa, OG * OL, B(DSL_ATTN_OUT), D, D, og * OL, T, f.on, s));
     // 11. HC post; 12-13. FFN HC mix, pre-mix with this layer's a_pre + norm
     if (f.on) {
         TrkHc a = {};
@@ -1213,7 +1221,11 @@ struct PartBShape {
     int vgu, vd, nch_gu, nch_d;
     size_t pstride;
 };
-int32_t part_b_shape(const DslWeights* w, PartBShape* o) {
+int32_t part_b_shape(const DslWeights* w, bool once, PartBShape* o) {
+    if (once) {
+        *o = {-1, -1, 1, 1, 0};
+        return 0;
+    }
     o->vgu = gu_variant(w->fmt_exp_gu);
     o->vd = down_variant(w->fmt_exp_down, w->fe);
     o->nch_gu = o->vgu >= 0 ? xb_nch(w->fmt_exp_gu, D, 1, o->vgu) : 1;
@@ -1221,6 +1233,11 @@ int32_t part_b_shape(const DslWeights* w, PartBShape* o) {
     o->pstride = (size_t) NCH_MAX * 2 * KE * FF;
     if (o->nch_gu > NCH_MAX || o->nch_d > NCH_MAX) return dsc_fail_(cudaErrorInvalidValue, "dsl_part_b: too many partial chunks");
     return 0;
+}
+
+struct Blobs { const void* p[TM * KE]; };
+__global__ void k_set_blobs(const void** __restrict__ dst, Blobs v) {  // one thread
+    for (int i = 0; i < TM * KE; ++i) dst[i] = v.p[i];
 }
 
 // Part B up to the combine step. The experts come from `ex` (host pointers) or, when b is given, from job arrays in device memory.
@@ -1235,19 +1252,45 @@ int32_t part_b_products(const DslWeights* w, Ws* ws, int T, const DslExperts* ex
         CKD(side(ws, 0, s, &q));
         const float* xs = ws->fast.on ? ws->xr : x;
         DscGemvJob jobs[2] = {{w->sh_gate, xs, ws->shgu}, {w->sh_up, xs, ws->shgu + (size_t) T * fs}};
-        if (w->fmt_sh_gu == DSC_Q5_K || w->fmt_sh_gu == DSC_Q4_K || w->fmt_sh_gu == DSC_IQ2_XXS || w->fmt_sh_gu == DSC_IQ2_XS || w->fmt_sh_gu == DSC_IQ1_M) CKD(dsc_gemv(w->fmt_sh_gu, -1, jobs, 2, fs, D, T, q));
+        if (w->fmt_sh_gu == DSC_Q5_K || w->fmt_sh_gu == DSC_Q4_K || w->fmt_sh_gu == DSC_IQ2_XXS || w->fmt_sh_gu == DSC_IQ2_XS || w->fmt_sh_gu == DSC_IQ1_M) CKD(beside(w->fmt_sh_gu, jobs, 2, fs, D, T, q));
         else {
             CKD(matvec(w->fmt_sh_gu, w->sh_gate, xs, ws->shgu, fs, D, T, q));
             CKD(matvec(w->fmt_sh_gu, w->sh_up, xs, ws->shgu + (size_t) T * fs, fs, D, T, q));
         }
         if (ws->fast.on) {
             CKD(trk_act(ws->shgu, ws->xsq, sh_act, fs, T, w->eps, w->swiglu_limit, q));
-            CKD(matvec(w->fmt_sh_down, w->sh_down, sh_act, ws->shd, D, fs, T, q));
+            const DscGemvJob j = {w->sh_down, sh_act, ws->shd};
+            CKD(w->fmt_sh_down == DSC_Q5_K || w->fmt_sh_down == DSC_Q4_K ? beside(w->fmt_sh_down, &j, 1, D, fs, T, q) : matvec(w->fmt_sh_down, w->sh_down, sh_act, ws->shd, D, fs, T, q));
         }
     }
-    // 16. routed gate / up: one group per row (its own 6 experts); partials gu_part[t] + ((c * 12 + j) * fe + i)
+    // 16. routed experts, each read once for all rows; or gate / up: one group per row (its own 6 experts); partials gu_part[t] + ((c * 12 + j) * fe + i)
+    const bool once = ws->fast.on & DSL_ONCE;
+    if (once) {
+        XsArgs a = {b ? b->blob : ws->blob, 0, 0, x, ws->act, ws->dpart, 0, fe, w->swiglu_limit, ws->turn};
+        if (b) { a.up_off = b->up_off; a.down_off = b->down_off; }
+        else {
+            Blobs v = {};
+            const auto at = [](const void* p) { return (const uint8_t*) p; };
+            a.up_off = (uint32_t) (at(ex->up[0][0]) - at(ex->gate[0][0]));
+            a.down_off = (uint32_t) (at(ex->down[0][0]) - at(ex->gate[0][0]));
+            for (int i = 0; i < T * KE; ++i) {
+                v.p[i] = ex->gate[i / KE][i % KE];
+                if (at(ex->up[i / KE][i % KE]) != at(v.p[i]) + a.up_off || at(ex->down[i / KE][i % KE]) != at(v.p[i]) + a.down_off) return dsc_fail_(cudaErrorInvalidValue, "dsl_part_b: the matrices of an expert must lie as those of the others");
+            }
+            k_set_blobs<<<1, 1, 0, s>>>(ws->blob, v);
+            CK(cudaGetLastError());
+        }
+        for (int t = 0; t < T; t += XS_ROWS) {
+            XsArgs r = a;
+            r.blob += t * KE; r.x += (size_t) t * D; r.act += (size_t) t * KE * fe; r.out += (size_t) t * KE * D;
+            r.t = T - t < XS_ROWS ? T - t : XS_ROWS;
+            CKD(xs_gu(w->fmt_exp_gu, &r, s));
+            CKD(xs_down(w->fmt_exp_down, &r, s));
+        }
+        return 0;
+    }
     PartBShape sh;
-    CKD(part_b_shape(w, &sh));
+    CKD(part_b_shape(w, false, &sh));
     const int vgu = sh.vgu, vd = sh.vd, nch_gu = sh.nch_gu, nch_d = sh.nch_d;
     const size_t pstride = sh.pstride;
     if (b && vgu >= 0) {
@@ -1276,7 +1319,10 @@ int32_t part_b_products(const DslWeights* w, Ws* ws, int T, const DslExperts* ex
     }
     k_swiglu<<<T * (KE * fe + (ws->fast.on ? 0 : fs)) / 256, 256, 0, s>>>(ws->gu_part, pstride, nch_gu, ws->shgu, ws->act, T, fe, fs, w->swiglu_limit);
     CK(cudaGetLastError());
-    if (!ws->fast.on) CKD(matvec(w->fmt_sh_down, w->sh_down, sh_act, ws->shd, D, fs, T, s));
+    if (!ws->fast.on) {
+        const DscGemvJob j = {w->sh_down, sh_act, ws->shd};
+        CKD(w->fmt_sh_down == DSC_Q5_K || w->fmt_sh_down == DSC_Q4_K ? beside(w->fmt_sh_down, &j, 1, D, fs, T, s) : matvec(w->fmt_sh_down, w->sh_down, sh_act, ws->shd, D, fs, T, s));
+    }
     // routed down: group (t, e) reads act[e][t]
     if (b && vd >= 0) {
         CKD(xb_gemv_dev(w->fmt_exp_down, vd, (const XbGroup*) b->down_groups, T * KE, D, fe, 1, s));
@@ -1311,9 +1357,9 @@ int32_t part_b_products(const DslWeights* w, Ws* ws, int T, const DslExperts* ex
 // 17. combine, 18. HC post
 int32_t part_b_finish(const DslWeights* w, Ws* ws, int T, const DslPartB* b, cudaStream_t s) {
     PartBShape sh;
-    CKD(part_b_shape(w, &sh));
+    CKD(part_b_shape(w, ws->fast.on & DSL_ONCE, &sh));
     if (ws->fast.on) {
-        TrkHc a = ffn_out(ws, sh.nch_d, b ? b->y_host : nullptr, b ? b->n_miss : nullptr, ws->fast.swap ? ws->fast.swap + 1 : nullptr);
+        TrkHc a = ffn_out(ws, sh.nch_d, b ? b->y_host : nullptr, b ? b->n_miss : nullptr, b ? b->here : nullptr, ws->fast.swap ? ws->fast.swap + 1 : nullptr);
         a.dst = ws->h_out;
         a.x = ws->fast.x_out;
         return hc(w, ws, T, a, nullptr, 0, nullptr, nullptr, nullptr, nullptr, ws->fast.x_out ? B(DSL_F_MIX) : nullptr, MIX, s);
@@ -1340,7 +1386,7 @@ extern "C" int32_t dsl_part_b_finish(const DslWeights* w, void* wsp, int32_t T, 
 extern "C" int32_t dsl_part_b_bufs(const DslWeights* w, void* wsp, DslPartBufs* o) {
     const Ws* ws = (const Ws*) wsp;
     PartBShape sh;
-    CKD(part_b_shape(w, &sh));
+    CKD(part_b_shape(w, false, &sh));
     *o = {B(DSL_X_FFN), ws->gu_part, ws->act, ws->dpart, sh.pstride, sh.nch_d, sh.vgu >= 0, sh.vd >= 0, w->fe, (const int32_t*) ws->buf[DSL_PICKS], (const int32_t*) ws->buf[DSL_OWN], B(DSL_RW),
           B(DSL_H_IN), B(DSL_H_OUT), B(DSL_F_MIX)};
     return 0;

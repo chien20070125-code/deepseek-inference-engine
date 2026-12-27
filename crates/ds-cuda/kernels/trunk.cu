@@ -190,11 +190,12 @@ __global__ void __launch_bounds__(HC * 32) k_trk_hc(TrkHc a) {
         if (ADD) {
             float y = a.y[(size_t) t * D + e];
             if (a.dpart) {
+                const uint32_t here = a.here ? a.here[t] : ~0u;
                 float p[KE][NCH];
 #pragma unroll
                 for (int k = 0; k < KE; ++k)
 #pragma unroll
-                    for (int c = 0; c < NCH; ++c) p[k][c] = c < a.nch ? a.dpart[(size_t) ((t * KE + k) * a.nch + c) * D + e] : 0.f;
+                    for (int c = 0; c < NCH; ++c) p[k][c] = c < a.nch && (here >> k & 1) ? a.dpart[(size_t) ((t * KE + k) * a.nch + c) * D + e] : 0.f;
                 float moe = 0.f;
 #pragma unroll
                 for (int k = 0; k < KE; ++k) moe = fmaf(a.rw[t * KE + k], (p[k][0] + p[k][1]) + p[k][2], moe);
@@ -605,16 +606,18 @@ __global__ void __launch_bounds__(NE) k_trk_pick(TrkPick a, TrkJobs o) {
     }
     if (!o.req) return;
     // the jobs of the product kernels: an expert that is not in VRAM gets zeros, and the host computes it (state 1), or nobody does (2)
-    uint32_t n = 0;
+    uint32_t n = 0, there = 0;
     int state = 0, e = 0;
     float weight = 0.f;
 #pragma unroll
     for (int r = 0; r < KE; ++r) {
         const int is = sb[pk[r]] ? 0 : rw[r] < skip * all ? 2 : 1;
         n += is == 1;
+        there |= (uint32_t) (is == 0) << r;
         if (i == r) { state = is; e = pk[r]; weight = rw[r]; }
     }
-    if (i < KE) {
+    if (i < KE && o.blob) o.blob[t * KE + i] = state ? nullptr : (const void*) sb[e];
+    else if (i < KE) {
         const int r = i, at = t * KE + r;
         const uint8_t* base = (const uint8_t*) sb[e];
         const void *gate = base ? base : o.zero, *up = base ? base + o.up_off : o.zero, *down = base ? base + o.down_off : o.zero;
@@ -639,7 +642,10 @@ __global__ void __launch_bounds__(NE) k_trk_pick(TrkPick a, TrkJobs o) {
         }
     }
     if (i <= KE) dss_tell(&o.req->row[t][i], seq, i < KE ? state << 18 | own << 9 | e : 0, i < KE ? __float_as_uint(weight) : came);
-    if (i == 0) o.n_miss[t] = n;
+    if (i == 0) {
+        o.n_miss[t] = n;
+        if (o.here) o.here[t] = there;
+    }
     if (n && o.x_host) {
         float4 v[(D / 4 + NE - 1) / NE];
 #pragma unroll

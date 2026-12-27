@@ -22,6 +22,7 @@
 compile_error!("ds-lane has x86-64 kernels only");
 
 pub mod cpu;
+mod fine;
 mod kern;
 mod pool;
 mod tab;
@@ -34,14 +35,15 @@ mod tests;
 
 use kern::{quant256, row_fns, Act, RowFns};
 use pool::Pool;
+use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0, _MM_HINT_T1};
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicU32, Ordering::*};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
 use std::time::Duration;
 
 /// Most rows in one call.
 pub const MAX_ROWS: usize = 8;
-/// Gate / up rows a piece (both matrices: 72 to 95 KB at 1120 to 1480 bytes a row).
-const GU_ROWS: usize = 32;
+/// Gate / up rows a piece (both matrices: 36 to 47 KB at 1120 to 1480 bytes a row). All threads wait for the last piece, so they are small.
+const GU_ROWS: usize = 16;
 /// Down rows a piece, of every expert of the call.
 const DOWN_ROWS: usize = 32;
 /// Rows computed for 4 activations before the next 4 take the same rows (from cache).
@@ -174,8 +176,9 @@ struct Task {
     /// The second one is empty for an expert in one piece.
     part: [Part; 2],
     gu_rb: usize,
-    gu: RowFns,
-    d: RowFns,
+    /// The kernels for the fast cores and for the others.
+    gu: [RowFns; 2],
+    d: [RowFns; 2],
     m: usize,
     /// FFN input of each packed row.
     x: [Act; MAX_ROWS],
@@ -187,37 +190,92 @@ struct Task {
 
 struct Job {
     tasks: Vec<Task>,
+    /// Gate / up pieces.
     n_gu: usize,
-    gu_per: usize,
     rows: usize,
-    q8: bool,
+    arith: Arith,
     dim: usize,
     ff: usize,
     clamp: f32,
     out: *mut f32,
 }
 
+/// The newest experts that may be asked for soon ([`Lane::ahead`]).
+const SOON: usize = 8;
+/// Bytes that a thread fetches before it looks for a call again.
+const STEP: usize = 2048;
+
+/// Of each: where gate, up and down of its two parts begin, the bytes of a row of gate and of down (of the second part in the upper half), and the hidden units of the first
+/// part. Atomics, because a thread may read a place while the caller fills it anew: what it then fetches is of no use, and that is all.
+struct Soon {
+    n: AtomicU32,
+    at: [[AtomicUsize; 9]; SOON],
+}
+
+impl Soon {
+    /// The next step of thread `me`: fetch some of the rows that it will compute into its cache. `notes`: experts done, segment, bytes of that.
+    unsafe fn step(ctx: *const (), me: usize, notes: &mut [usize; 3]) -> bool {
+        let st = &*(ctx as *const State);
+        let n = st.soon.n.load(Acquire) as usize;
+        if notes[0] == n {
+            return false;
+        }
+        if n.wrapping_sub(notes[0]) > SOON {
+            *notes = [n.wrapping_sub(1), 0, 0]; // it has slept or computed for long: only the newest is worth it
+        }
+        let [g0, u0, d0, g1, u1, d1, gu_rb, d_rb, cut] = std::array::from_fn(|i| st.soon.at[notes[0] % SOON][i].load(Relaxed));
+        let own = |v: &[usize], k: usize| (v[me] * k, v[me + 1] * k);
+        let ((a, b), (d_a, d_b)) = (own(&st.gu, GU_ROWS), own(&st.down, DOWN_ROWS));
+        // rows a .. b of a matrix whose first `cut` rows begin at p and the others at q
+        let rows = |p: usize, q: usize| [(p + a.min(cut) * gu_rb, (b.min(cut) - a.min(cut)) * gu_rb), (q + (a.max(cut) - cut) * gu_rb, (b.max(cut) - a.max(cut)) * gu_rb)];
+        let down = |p: usize, rb: usize| (p + d_a * rb, (d_b - d_a) * rb);
+        let ([ga, gb], [ua, ub]) = (rows(g0, g1), rows(u0, u1));
+        let all = [ga, gb, ua, ub, down(d0, d_rb & 0xffff_ffff), down(d1, d_rb >> 32)];
+        while notes[1] < all.len() && notes[2] >= all[notes[1]].1 {
+            (notes[1], notes[2]) = (notes[1] + 1, 0);
+        }
+        let Some(&(p, len)) = all.get(notes[1]) else {
+            *notes = [notes[0].wrapping_add(1), 0, 0];
+            return true;
+        };
+        for o in (notes[2]..len.min(notes[2] + STEP)).step_by(64) {
+            _mm_prefetch::<_MM_HINT_T1>(p.wrapping_add(o) as *const i8);
+        }
+        notes[2] += STEP;
+        true
+    }
+}
+
 /// Reused memory of the calls. The threads write disjoint parts through raw pointers.
 struct State {
     job: UnsafeCell<Job>,
+    /// The units of the threads in the current job: gate / up pieces of all its experts, and pieces of the output.
+    ends: UnsafeCell<[Vec<usize>; 2]>,
+    /// Pieces `gu[i] .. gu[i + 1]` of the gate and up matrix of every expert are thread `i`'s.
+    gu: Vec<usize>,
+    /// The same for the pieces of the output, which are rows of down.
+    down: Vec<usize>,
+    soon: Soon,
     gu_done: AtomicU32,
-    /// Gate / up pieces still to come, per expert and 256 hidden values (q8 rounds a block when its last one is in).
+    /// Gate / up pieces still to come, per expert and 256 hidden values (a block is rounded when its last one is in).
     blk_left: Vec<AtomicU32>,
 }
 
 /// The lane: its threads and its buffers. No call allocates.
 pub struct Lane {
+    // before `st`, which its threads look at until they have ended
     pool: Pool,
     cfg: LaneConfig,
     st: Box<State>,
-    /// FFN inputs, hidden values, and their int8 forms.
+    /// FFN inputs, hidden values, and their rounded forms.
     x: Buf,
     xq: Buf,
     h: Buf,
     hq: Buf,
     out: Buf,
-    exact: [Option<RowFns>; 3],
-    q8: [Option<RowFns>; 3],
+    exact: [Option<[RowFns; 2]>; 3],
+    q8: [Option<[RowFns; 2]>; 3],
+    fine: [Option<[RowFns; 2]>; 3],
 }
 
 // SAFETY: the raw pointers in `State` / `Buf` point into this struct's own heap memory or, during a call, into the
@@ -226,22 +284,24 @@ unsafe impl Send for Lane {}
 
 const FMTS: [QuantFormat; 3] = [QuantFormat::IQ1M, QuantFormat::IQ2XXS, QuantFormat::IQ2XS];
 
-/// f32 values that hold the int8 form of `n` activations: `n` bytes and one scale per 256.
+/// f32 values that hold a rounded form of `n` activations: `n` numbers of 8 or 16 bits and one scale per 256.
 fn q_len(n: usize) -> usize {
-    (n / 4 + n / 256).next_multiple_of(16)
+    (n / 2 + n / 256).next_multiple_of(16)
 }
 
 /// # Safety
 /// `x` / `q` are slots of `n` values in `Buf`s of the matching strides.
 unsafe fn act(x: *const f32, q: *const f32, n: usize) -> Act {
-    Act { x, q: q as *const i8, qd: q.add(n / 4) }
+    Act { x, q: q as *const i8, qd: q.add(n / 2) }
 }
 
-/// Round block `b` of an activation to int8.
-unsafe fn quant_block(a: &Act, b: usize) {
-    let x = std::slice::from_raw_parts(a.x.add(256 * b), 256);
-    let q = std::slice::from_raw_parts_mut(a.q.add(256 * b) as *mut i8, 256);
-    *(a.qd as *mut f32).add(b) = quant256(x, q);
+/// Round block `b` of the activation `x` into `a`.
+unsafe fn quant_block(x: *const f32, a: &Act, b: usize, arith: Arith) {
+    let x = x.add(256 * b);
+    *(a.qd as *mut f32).add(b) = match arith {
+        Arith::Fine => fine::round256(x, (a.q as *mut i16).add(256 * b)),
+        _ => quant256(std::slice::from_raw_parts(x, 256), std::slice::from_raw_parts_mut(a.q.add(256 * b) as *mut i8, 256)),
+    };
 }
 
 impl Lane {
@@ -261,32 +321,46 @@ impl Lane {
         if cfg.isa > Isa::detect() {
             return bad(format!("this CPU has no {:?}", cfg.isa));
         }
-        let pool = Pool::new(cfg.threads, &cfg.cores, Duration::from_micros(cfg.spin_us)).map_err(|e| LaneError(e.to_string()))?;
         let slots = cfg.max_experts * MAX_ROWS;
+        // a fast core does half as much again as another one. The caller, and a thread without a core of its own, counts as fast
+        let weight = |i: usize| if i > 0 && !cfg.cores.is_empty() && cpu::is_slow(cfg.cores[(i - 1) % cfg.cores.len()]) { 2 } else { 3 };
+        let shares = |n: usize| {
+            let sum = |k: usize| (0..k).map(weight).sum::<usize>();
+            (0..=cfg.threads).map(|i| (2 * n * sum(i) / sum(cfg.threads)).div_ceil(2)).collect::<Vec<_>>()
+        };
+        let (gu, down) = (shares(cfg.ff.div_ceil(GU_ROWS)), shares(cfg.dim.div_ceil(DOWN_ROWS)));
+        let st = Box::new(State {
+            job: UnsafeCell::new(Job {
+                tasks: Vec::with_capacity(cfg.max_experts),
+                n_gu: 0,
+                rows: 0,
+                arith: Arith::Exact,
+                dim: cfg.dim,
+                ff: cfg.ff,
+                clamp: cfg.clamp,
+                out: std::ptr::null_mut(),
+            }),
+            ends: UnsafeCell::new([gu.clone(), down.clone()]),
+            gu,
+            down,
+            soon: Soon { n: AtomicU32::new(0), at: std::array::from_fn(|_| std::array::from_fn(|_| AtomicUsize::new(0))) },
+            gu_done: AtomicU32::new(0),
+            blk_left: (0..cfg.max_experts * cfg.ff / 256).map(|_| AtomicU32::new(0)).collect(),
+        });
+        // SAFETY: the box stays where it is, and the pool, a field before it, ends its threads first.
+        let pool = unsafe { Pool::new(cfg.threads, &cfg.cores, Duration::from_micros(cfg.spin_us), (Soon::step, &*st as *const State as *const ())) }.map_err(|e| LaneError(e.to_string()))?;
         Ok(Lane {
             pool,
-            st: Box::new(State {
-                job: UnsafeCell::new(Job {
-                    tasks: Vec::with_capacity(cfg.max_experts),
-                    n_gu: 0,
-                    gu_per: cfg.ff.div_ceil(GU_ROWS),
-                    rows: 0,
-                    q8: false,
-                    dim: cfg.dim,
-                    ff: cfg.ff,
-                    clamp: cfg.clamp,
-                    out: std::ptr::null_mut(),
-                }),
-                gu_done: AtomicU32::new(0),
-                blk_left: (0..cfg.max_experts * cfg.ff / 256).map(|_| AtomicU32::new(0)).collect(),
-            }),
+            st,
             x: Buf::new(MAX_ROWS * cfg.dim),
             xq: Buf::new(MAX_ROWS * q_len(cfg.dim)),
             h: Buf::new(slots * cfg.ff),
             hq: Buf::new(slots * q_len(cfg.ff)),
             out: Buf::new(MAX_ROWS * cfg.dim),
-            exact: FMTS.map(|f| row_fns(f, Arith::Exact, cfg.isa)),
-            q8: FMTS.map(|f| row_fns(f, Arith::Q8, cfg.isa)),
+            exact: FMTS.map(|f| row_fns(f, Arith::Exact, cfg.isa).map(|k| [k; 2])),
+            q8: FMTS.map(|f| row_fns(f, Arith::Q8, cfg.isa).map(|k| [k; 2])),
+            // (a CPU that cannot run them, or is not to, takes the exact ones)
+            fine: FMTS.map(|f| if cfg.isa == Isa::AvxVnni && cfg.dim.max(cfg.ff) <= 256 * fine::MOST { fine::row_fns(f) } else { None }),
             cfg,
         })
     }
@@ -303,7 +377,14 @@ impl Lane {
     /// The expert bytes in `picks` must stay valid and unchanged until the ticket is waited for or dropped, and the
     /// ticket must not be leaked (`mem::forget`). [`run`](Self::run) and [`run_with`](Self::run_with) are the safe forms.
     pub unsafe fn start(&mut self, x: &[f32], picks: &[Pick], arith: Arith) -> Result<Ticket<'_>, LaneError> {
+        let out = self.out.p;
+        self.start_to(x, picks, arith, out)
+    }
+
+    /// The same with the result in `out`, room for as many values as `x` has, which nobody else may touch meanwhile.
+    unsafe fn start_to(&mut self, x: &[f32], picks: &[Pick], arith: Arith, out: *mut f32) -> Result<Ticket<'_>, LaneError> {
         let (dim, ff) = (self.cfg.dim, self.cfg.ff);
+        let arith = if arith == Arith::Fine && self.fine.iter().any(|f| f.is_none()) { Arith::Exact } else { arith };
         let rows = x.len() / dim;
         if x.len() % dim != 0 || rows == 0 || rows > MAX_ROWS {
             return Err(LaneError(format!("{} input values are not 1 to {MAX_ROWS} rows of {dim}", x.len())));
@@ -314,7 +395,11 @@ impl Lane {
         self.pool.finish(); // a leaked ticket's job must not see the buffers change
         let job = &mut *self.st.job.get();
         job.tasks.clear();
-        let fns = if arith == Arith::Q8 { &self.q8 } else { &self.exact };
+        let fns = match arith {
+            Arith::Exact => &self.exact,
+            Arith::Q8 => &self.q8,
+            Arith::Fine => &self.fine,
+        };
         let find = |f: QuantFormat| {
             FMTS.iter().position(|&g| g == f).and_then(|i| fns[i]).ok_or_else(|| LaneError(format!("no lane kernel for {f}")))
         };
@@ -372,23 +457,42 @@ impl Lane {
                 job.tasks.push(task);
             }
         }
-        std::ptr::copy_nonoverlapping(x.as_ptr(), self.x.p, x.len());
-        job.q8 = arith == Arith::Q8;
-        if job.q8 {
-            for a in &xs[..rows] {
-                (0..dim / 256).for_each(|b| quant_block(a, b));
+        job.arith = arith;
+        if arith == Arith::Exact {
+            std::ptr::copy_nonoverlapping(x.as_ptr(), self.x.p, x.len());
+        } else {
+            for (t, a) in xs[..rows].iter().enumerate() {
+                (0..dim / 256).for_each(|b| quant_block(x.as_ptr().add(t * dim), a, b, arith));
             }
             for l in &self.st.blk_left[..job.tasks.len() * ff / 256] {
                 l.store((256 / GU_ROWS) as u32, Relaxed);
             }
         }
         job.rows = rows;
-        job.out = self.out.p;
-        job.n_gu = job.tasks.len() * job.gu_per;
+        job.out = out;
+        let n = job.tasks.len();
+        let ends = &mut *self.st.ends.get();
+        ends[0].iter_mut().zip(&self.st.gu).for_each(|(e, g)| *e = g * n);
+        job.n_gu = n * ff.div_ceil(GU_ROWS);
         self.st.gu_done.store(0, Relaxed);
-        let n = job.n_gu + dim.div_ceil(DOWN_ROWS);
-        self.pool.start(n, unit, &*self.st as *const State as *const ());
-        Ok(Ticket { lane: self, rows })
+        self.pool.start([&ends[0], &ends[1]], unit, &*self.st as *const State as *const ());
+        Ok(Ticket { lane: self, rows, out })
+    }
+
+    /// This expert may be in one of the next calls: the threads fetch its bytes into their caches meanwhile, each those that it will compute, whenever they have nothing else to do.
+    /// That is no access to them: they may change or go at any time. A call is not held up.
+    pub fn ahead(&mut self, p: &Pick) {
+        let (e, rb) = (&p.expert, |f: QuantFormat, k: usize| f.row_bytes(k).unwrap_or(0));
+        let gu_rb = rb(e.gate_up, self.cfg.dim).max(1);
+        let n = e.gate.len() / gu_rb;
+        let r = p.rest.as_ref().unwrap_or(e);
+        let down = rb(e.down_fmt, n) | if p.rest.is_some() { rb(e.down_fmt, self.cfg.ff.saturating_sub(n)) << 32 } else { 0 };
+        let at = |b: &[u8]| b.as_ptr() as usize;
+        let k = self.st.soon.n.load(Relaxed);
+        let to = &self.st.soon.at[k as usize % SOON];
+        to.iter().zip([at(e.gate), at(e.up), at(e.down), at(r.gate), at(r.up), at(r.down), gu_rb, down, n]).for_each(|(a, v)| a.store(v, Relaxed));
+        self.st.soon.n.store(k.wrapping_add(1), Release);
+        self.pool.stir();
     }
 
     /// Compute one call: `out` gets one weighted partial sum (`dim` values) per input row.
@@ -401,20 +505,21 @@ impl Lane {
         if out.len() != x.len() {
             return Err(LaneError(format!("{} output values for {} input values", out.len(), x.len())));
         }
-        // SAFETY: the ticket lives in this function only (dropped on a panic too), inside the borrow of `picks`.
-        let mut t = unsafe { self.start(x, picks, arith)? };
+        // SAFETY: the ticket lives in this function only (dropped on a panic too), inside the borrows of `picks` and `out`.
+        let mut t = unsafe { self.start_to(x, picks, arith, out.as_mut_ptr())? };
         let r = meanwhile();
-        out.copy_from_slice(t.wait());
+        t.wait();
         Ok(r)
     }
 
     /// Run `f(0..n)` on the lane's threads and the caller (used by the benchmark's plain read). A panic in `f` aborts.
     pub fn par_for<F: Fn(usize) + Sync>(&mut self, n: usize, f: F) {
-        unsafe fn go<F: Fn(usize)>(c: *const (), i: usize) {
+        unsafe fn go<F: Fn(usize)>(c: *const (), _: usize, _: usize, i: usize) {
             (*(c as *const F))(i)
         }
+        let ends: Vec<usize> = (0..=self.cfg.threads).map(|i| n * i / self.cfg.threads).collect();
         // SAFETY: `f` outlives the job, which ends in `finish`; a panic in `f` aborts the process.
-        unsafe { self.pool.start(n, go::<F>, &f as *const F as *const ()) };
+        unsafe { self.pool.start([&ends, &[]], go::<F>, &f as *const F as *const ()) };
         self.pool.finish();
     }
 }
@@ -423,6 +528,7 @@ impl Lane {
 pub struct Ticket<'a> {
     lane: &'a mut Lane,
     rows: usize,
+    out: *const f32,
 }
 
 impl Ticket<'_> {
@@ -434,8 +540,8 @@ impl Ticket<'_> {
     /// Compute along until the call is over; one weighted partial sum (`dim` values) per input row.
     pub fn wait(&mut self) -> &[f32] {
         self.lane.pool.finish();
-        // SAFETY: the job is over, and the buffer holds MAX_ROWS rows.
-        unsafe { std::slice::from_raw_parts(self.lane.out.p, self.rows * self.lane.cfg.dim) }
+        // SAFETY: the job is over, and there is room for its rows.
+        unsafe { std::slice::from_raw_parts(self.out, self.rows * self.lane.cfg.dim) }
     }
 }
 
@@ -465,39 +571,49 @@ unsafe fn rows<const N: usize>(f: &RowFns, w: *const u8, rb: usize, nb: usize, n
     }
 }
 
-/// Piece `i` of a job: first the gate / up rows of every expert, then ranges of output rows over all experts.
-unsafe fn unit(ctx: *const (), i: usize) {
+/// Piece `i` of a job. Part 0: gate / up rows of an expert, in the numbers of thread `owner` one expert after the other; part 1: output rows over all experts.
+unsafe fn unit(ctx: *const (), part: usize, owner: usize, i: usize) {
     let st = &*(ctx as *const State);
     let job = &*st.job.get();
-    if i < job.n_gu {
-        let (e, c) = (i / job.gu_per, i % job.gu_per);
+    let kind = cpu::slow_here() as usize;
+    if part == 0 {
+        let (first, n) = (st.gu[owner], st.gu[owner + 1] - st.gu[owner]);
+        let (e, c) = ((i - first * job.tasks.len()) / n, first + (i - first * job.tasks.len()) % n);
         let k = &job.tasks[e];
         let (r0, r1) = (c * GU_ROWS, ((c + 1) * GU_ROWS).min(job.ff));
         let mut g = [[0.0f32; GU_ROWS]; MAX_ROWS];
         let mut u = [[0.0f32; GU_ROWS]; MAX_ROWS];
         let x = &k.x[..k.m];
         let p = &k.part[(r0 >= k.part[0].to) as usize]; // a piece lies in one part: both are cut at multiples of 256
-        rows(&k.gu, p.gate.add((r0 - p.from) * k.gu_rb), k.gu_rb, job.dim / 256, r1 - r0, x, &mut g);
-        rows(&k.gu, p.up.add((r0 - p.from) * k.gu_rb), k.gu_rb, job.dim / 256, r1 - r0, x, &mut u);
+        rows(&k.gu[kind], p.gate.add((r0 - p.from) * k.gu_rb), k.gu_rb, job.dim / 256, r1 - r0, x, &mut g);
+        rows(&k.gu[kind], p.up.add((r0 - p.from) * k.gu_rb), k.gu_rb, job.dim / 256, r1 - r0, x, &mut u);
         for t in 0..k.m {
             let h = k.h[t].x as *mut f32;
             for r in 0..r1 - r0 {
                 *h.add(r0 + r) = swiglu(g[t][r], u[t][r], job.clamp);
             }
         }
-        if job.q8 {
+        if job.arith != Arith::Exact {
             let b = r0 / 256;
             // AcqRel: the thread that brings the count to 0 reads the values the others wrote
             if st.blk_left[e * job.ff / 256 + b].fetch_sub(1, AcqRel) == 1 {
-                k.h[..k.m].iter().for_each(|a| quant_block(a, b));
+                k.h[..k.m].iter().for_each(|a| quant_block(a.x, a, b, job.arith));
             }
         }
         st.gu_done.fetch_add(1, Release);
         return;
     }
-    // units are taken in order, so every gate / up piece is already with a running thread
+    // every gate / up piece is already with a running thread. Until the last one is done, fetch the weights of this piece
     let mut spins = 0u32;
+    let mut lines = job.tasks.iter().flat_map(|k| k.part.iter().filter(|p| p.to > p.from)).flat_map(|p| {
+        let (from, n) = (i * DOWN_ROWS * p.d_rb, DOWN_ROWS.min(job.dim - i * DOWN_ROWS) * p.d_rb);
+        (0..n).step_by(64).map(move |o| p.down.wrapping_add(from + o))
+    });
     while (st.gu_done.load(Acquire) as usize) < job.n_gu {
+        if let Some(p) = lines.next() {
+            _mm_prefetch::<_MM_HINT_T0>(p as *const i8);
+            continue;
+        }
         spins += 1;
         if spins < 20_000 {
             std::hint::spin_loop();
@@ -505,18 +621,19 @@ unsafe fn unit(ctx: *const (), i: usize) {
             std::thread::yield_now();
         }
     }
-    let r0 = (i - job.n_gu) * DOWN_ROWS;
+    let r0 = i * DOWN_ROWS;
     let n = DOWN_ROWS.min(job.dim - r0);
     let mut y = [[0.0f32; DOWN_ROWS]; MAX_ROWS];
     let mut d = [[0.0f32; DOWN_ROWS]; MAX_ROWS];
     for k in &job.tasks {
         let [p, q] = &k.part;
-        rows(&k.d, p.down.add(r0 * p.d_rb), p.d_rb, (p.to - p.from) / 256, n, &k.h[..k.m], &mut d);
+        rows(&k.d[kind], p.down.add(r0 * p.d_rb), p.d_rb, (p.to - p.from) / 256, n, &k.h[..k.m], &mut d);
         if q.to > q.from {
             let mut h = k.h;
-            h[..k.m].iter_mut().for_each(|a| *a = Act { x: a.x.add(q.from), q: a.q.add(q.from), qd: a.qd.add(q.from / 256) });
+            let size = if job.arith == Arith::Fine { 2 } else { 1 };
+            h[..k.m].iter_mut().for_each(|a| *a = Act { x: a.x.add(q.from), q: a.q.add(q.from * size), qd: a.qd.add(q.from / 256) });
             let mut more = [[0.0f32; DOWN_ROWS]; MAX_ROWS];
-            rows(&k.d, q.down.add(r0 * q.d_rb), q.d_rb, (q.to - q.from) / 256, n, &h[..k.m], &mut more);
+            rows(&k.d[kind], q.down.add(r0 * q.d_rb), q.d_rb, (q.to - q.from) / 256, n, &h[..k.m], &mut more);
             for (d, m) in d[..k.m].iter_mut().flatten().zip(more[..k.m].iter().flatten()) {
                 *d += m;
             }

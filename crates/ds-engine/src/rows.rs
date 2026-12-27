@@ -5,6 +5,7 @@
 
 use crate::experts::Locked;
 use crate::stage::{D, HC};
+use ds_cuda::stage::TAPS;
 use ds_cuda::HostBuf;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -169,6 +170,62 @@ impl std::fmt::Debug for Streams {
 impl PartialEq for Streams {
     fn eq(&self, o: &Streams) -> bool {
         self.rows() == o.rows() && self.to_f32() == o.to_f32()
+    }
+}
+
+/// Parts of a row of [`Taken`]: the drafter's taps, and the row that goes to the final norm.
+pub const PARTS: usize = TAPS + 1;
+
+/// What all rows of a read of whole texts leave at the end of the trunk ([`crate::whole`]): [`PARTS`] times 5120 values each, fp16 with a scale, as the taps of a window travel. Part after part,
+/// in page-locked memory.
+pub struct Taken {
+    /// None: it is being dropped.
+    mem: Option<Locked>,
+    rows: usize,
+}
+
+/// Memory of earlier ones: to lock it takes a millisecond per 10 MB.
+static KEPT: Mutex<Vec<Locked>> = Mutex::new(Vec::new());
+
+impl Taken {
+    pub fn new(rows: usize) -> Result<Taken, String> {
+        let bytes = rows * PARTS * (D * 2 + 4);
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let old = kept.iter().position(|m| m.0.len() >= bytes).map(|i| kept.swap_remove(i));
+        let mem = match old {
+            Some(m) => m,
+            None => {
+                kept.clear();
+                Locked(HostBuf::new(bytes).map_err(|e| format!("page-locked memory for what {rows} rows leave: {e}"))?)
+            }
+        };
+        Ok(Taken { mem: Some(mem), rows })
+    }
+
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// Where part `k` of row `r` lies, and its scale. Those of the next rows follow.
+    pub fn at(&self, k: usize, r: usize) -> (*mut u16, *mut f32) {
+        assert!(k < PARTS && r <= self.rows);
+        let p = self.mem.as_ref().map_or(std::ptr::null_mut(), |m| m.0.ptr());
+        let n = k * self.rows + r;
+        (p.wrapping_add(n * D * 2).cast(), p.wrapping_add(PARTS * self.rows * D * 2 + n * 4).cast())
+    }
+
+    /// Part `k` of the rows `r`: values and scales.
+    pub fn part(&self, k: usize, r: Range<usize>) -> (&[u16], &[f32]) {
+        assert!(r.start <= r.end && r.end <= self.rows);
+        let (v, s) = self.at(k, r.start);
+        // SAFETY: inside the memory; whoever writes it is waited for.
+        unsafe { (std::slice::from_raw_parts(v, r.len() * D), std::slice::from_raw_parts(s, r.len())) }
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        KEPT.lock().unwrap_or_else(PoisonError::into_inner).extend(self.mem.take());
     }
 }
 

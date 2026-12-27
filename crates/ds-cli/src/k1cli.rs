@@ -1,7 +1,7 @@
 //! Benchmarks: memory floor, fused GEMV, token equivalent of the expert part, expert misses.
 //! Every number is the median of 3 runs.
 
-use ds_cuda::{synth, DevBuf, TokLayer, WFmt, GEMV_VARIANTS};
+use ds_cuda::{gemv_variants, synth, DevBuf, TokLayer, WFmt};
 use std::ffi::c_void;
 
 const I: usize = 2304; // expert inner size (rows of gate / up, K of down)
@@ -125,7 +125,7 @@ pub fn bench_gemv(args: &[String]) {
     println!("{n_launch} launches per run, 3 runs, median; GB/s = weight bytes read / time; ratio = best / floor {floor:.1}");
     let tmax = *ts.iter().max().unwrap();
     for &f in &fmts {
-        let names: Vec<_> = (0..GEMV_VARIANTS.len()).map(|v| ds_cuda::gemv_variant_name(f, v)).collect();
+        let names = gemv_variants(f);
         println!("{:<8} {:<36} {:>3} {} {:>10} {:>6} {:>8}", "format", "shape", "T", names.iter().map(|v| format!("{v:>10}")).collect::<Vec<_>>().join(" "), "best", "ratio", "us/mat");
         for (rows, k, jpl, label) in &shapes {
             let (&rows, &k, &jpl) = (rows, k, jpl);
@@ -144,7 +144,7 @@ pub fn bench_gemv(args: &[String]) {
             for &t in &ts {
                 let mut line = format!("{:<8} {:<36} {:>3}", f.name(), label, t);
                 let mut best = (0.0f64, 0usize, 0.0f64);
-                for v in 0..GEMV_VARIANTS.len() {
+                for v in 0..names.len() {
                     let ms = med3(|| ok(ds_cuda::bench_gemv(f, v, &pool, n_mats, mat, rows, k, t, jpl, n_launch, &x, &y)));
                     let g = (jpl * mat) as f64 / 1e6 / ms;
                     if g > best.0 {

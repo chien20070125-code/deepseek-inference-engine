@@ -901,7 +901,7 @@ __device__ __forceinline__ int chain_draw(const ChainArgs& a) {
         ((float*) a.top)[(TD + a.t) * TOP + at] = (float) x;
     }
     __syncthreads();
-    return pick;
+    return u < 1. ? pick : (int) (u - 1.);  // or the one that was given
 }
 // The draft of row t: head logits + the bias of the token before, and the best token, or one drawn from the best ones. A warp takes 32 rows of w2.
 template <bool DRAW>

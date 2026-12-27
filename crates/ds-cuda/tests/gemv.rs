@@ -8,7 +8,7 @@
 //! classic bound is about (160 + 5 + 1) * 2^-24 ~= 1.0e-5 times sum |w x|; 2e-5 leaves a factor 2.
 //! A wrong decode of even one 8-value group changes the result by far more than this on random data.
 
-use ds_cuda::{gemv, gemv_variant_name, synth, DevBuf, GemvJob, WFmt, GEMV_VARIANTS};
+use ds_cuda::{gemv, gemv_variant_name, gemv_variants, synth, DevBuf, GemvJob, WFmt};
 use ds_quant::QuantFormat;
 use std::path::PathBuf;
 
@@ -93,7 +93,7 @@ fn gemv_random_blocks_all_formats_shapes_t_variants() {
                 let (d, m) = reference(f, &w, rows, k, &x, t);
                 let refs = (x, d, m);
                 let mut worst = 0.0f64;
-                for v in 0..GEMV_VARIANTS.len() {
+                for v in 0..gemv_variants(f).len() {
                     worst = worst.max(run_case(f, &w, rows, k, t, v, 0, Some(&refs)));
                 }
                 report.push(format!("{} {}x{} T{}: worst rel {:.2e}", f.name(), rows, k, t, worst));
@@ -111,7 +111,7 @@ fn gemv_odd_row_counts() {
     for f in WFmt::ALL {
         for &rows in &[1usize, 3, 13, 37] {
             let w = synth::matrix(f, rows, 2304, 99 + rows as u64);
-            for v in 0..GEMV_VARIANTS.len() {
+            for v in 0..gemv_variants(f).len() {
                 run_case(f, &w, rows, 2304, 4, v, 5, None);
             }
         }
@@ -142,7 +142,7 @@ fn gemv_real_fixture_slices() {
         let rows = w.len() / f.row_bytes(k);
         assert_eq!(rows * f.row_bytes(k), w.len(), "{name}");
         for &t in &[1usize, 4, 16] {
-            for v in 0..GEMV_VARIANTS.len() {
+            for v in 0..gemv_variants(f).len() {
                 let e = run_case(f, &w, rows, k, t, v, 31 + t as u64, None);
                 if v == 0 && t == 1 {
                     println!("{name}: {rows} rows, rel {e:.2e}");
@@ -162,7 +162,7 @@ fn gemv_ds_quant_random_fixtures() {
         let bpr = if nb % 8 == 0 { 8 } else { 1 };
         let k = 256 * bpr;
         let rows = nb / bpr;
-        for v in 0..GEMV_VARIANTS.len() {
+        for v in 0..gemv_variants(f).len() {
             run_case(f, &w[..rows * f.row_bytes(k)], rows, k, 2, v, 77, None);
         }
     }
@@ -240,7 +240,7 @@ fn gemv_any_t_not_only_powers_of_two() {
             let mats: Vec<Vec<u8>> = (0..3).map(|j| synth::matrix(f, rows, 768, 40 + j)).collect();
             for &t in &[3usize, 5, 6, 7, 9, 11, 15, 17, 20, 31] {
                 run_multi(f, &mats, rows, 768, t, None, 0, false, 70 + t as u64);
-                run_multi(f, &mats, rows, 768, t, Some(t % GEMV_VARIANTS.len()), 0, false, 80 + t as u64);
+                run_multi(f, &mats, rows, 768, t, Some(t % gemv_variants(f).len()), 0, false, 80 + t as u64);
             }
         }
     }
@@ -258,7 +258,7 @@ fn gemv_matrices_at_the_alignment_the_formats_allow_and_buffer_ends_exactly_ther
         };
         let mats: Vec<Vec<u8>> = (0..2).map(|j| synth::matrix(f, 37, 2304, 300 + j)).collect();
         for &o in offs {
-            for v in 0..GEMV_VARIANTS.len() {
+            for v in 0..gemv_variants(f).len() {
                 run_multi(f, &mats, 37, 2304, 2, Some(v), o, true, 123 + o as u64);
             }
         }
@@ -334,4 +334,36 @@ fn gemv_whole_real_experts_of_the_model_file() {
     }
     println!("{} format pairs covered: {:?}", seen.len(), seen.iter().map(|(a, b)| format!("{}/{}", a.name(), b.name())).collect::<Vec<_>>());
     assert!(seen.len() >= 2);
+}
+
+#[test]
+fn gemv_tensor_a_row_does_not_see_the_others() {
+    // the bits of a row of x are the same whether it is alone, in any place among up to eight, or in a second launch
+    for f in [WFmt::Q4K, WFmt::Q5K] {
+        for &(rows, k) in &[(1100usize, 1280usize), (300, 4096), (300, 8192), (130, 2304), (3, 256)] {
+            let w = synth::matrix(f, rows, k, 21 + k as u64);
+            let mut rng = synth::Rng::new(4 + k as u64);
+            // rows of very different size, one of zeros
+            let x: Vec<f32> = (0..11 * k).map(|i| if i / k == 5 { 0.0 } else { rng.unit() * [1.0, 1e-20, 3e7, 0.1][i / k % 4] }).collect();
+            let dw = DevBuf::from_slice(&w).unwrap();
+            let run = |t0: usize, t: usize| {
+                let dx = DevBuf::from_slice(&x[t0 * k..(t0 + t) * k]).unwrap();
+                let dy = DevBuf::new(t * rows * 4).unwrap();
+                gemv(f, None, &[GemvJob { w: dw.ptr(), x: dx.ptr() as *const f32, y: dy.ptr() as *mut f32 }], rows, k, t).unwrap();
+                let mut y = vec![0f32; t * rows];
+                dy.download(0, &mut y).unwrap();
+                y.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+            };
+            let alone: Vec<Vec<u32>> = (0..11).map(|t| run(t, 1)).collect();
+            assert!(alone[5].iter().all(|&b| f32::from_bits(b) == 0.0));
+            for t in 2..=11 {
+                for t0 in [0, 11 - t] {
+                    let y = run(t0, t);
+                    for i in 0..t {
+                        assert_eq!(y[i * rows..(i + 1) * rows], alone[t0 + i], "{} {rows}x{k}: row {} of a window of {t}", f.name(), i);
+                    }
+                }
+            }
+        }
+    }
 }

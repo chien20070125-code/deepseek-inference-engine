@@ -130,6 +130,7 @@ extern "C" {
     fn dsra_gemm(w: *const f32, rows: i32, k: i32, x: *const f32, ldx: i64, t: i32, c: *mut f32, ldc: i64, stream: *mut c_void) -> i32;
     fn dsra_embed(e: *const f32, which: *const u32, h: *mut f32, pre: *mut f32, rows: i64, stream: *mut c_void) -> i32;
     fn dsra_tap(h: *const f32, out: *mut f32, rows: i64, stream: *mut c_void) -> i32;
+    fn dsra_mix(h: *const f32, pre: *const f32, out: *mut f32, rows: i64, stream: *mut c_void) -> i32;
     fn dsc_d2h(dst: *mut c_void, src: *const c_void, n: u64) -> i32;
     fn dsc_h2d(dst: *mut c_void, src: *const c_void, n: u64) -> i32;
     fn dsc_sync() -> i32;
@@ -277,6 +278,14 @@ pub struct SourceRows {
     pub grp_kv: *mut c_void,
     pub grp_gate: *mut c_void,
     pub max_rows: usize,
+}
+
+impl SourceRows {
+    /// The rows from number `r` on, as those of a text of its own that begins there. (The compressor's inputs are only needed from one slice of a text to the next.)
+    pub fn from_row(&self, r: usize) -> SourceRows {
+        let p = |b: *mut c_void, row: usize| (b as *mut u8).wrapping_add(r * row) as *mut c_void;
+        SourceRows { rows: p(self.rows, Fmt::Fp4.row_bytes()), keys: p(self.keys, Fmt::Fp4p.row_bytes()), max_rows: self.max_rows - r, ..*self }
+    }
 }
 
 /// A window ring of its own for one block (checks): [`RING`] rows [`Fmt::Fp8`].
@@ -582,6 +591,14 @@ pub unsafe fn embed(e: *const c_void, which: *const u32, h: *mut c_void, pre: *m
 /// As [`embed`].
 pub unsafe fn tap(h: *const c_void, out: *mut c_void, rows: usize, stream: *mut c_void) -> Result<(), String> {
     check(dsra_tap(h as _, out as _, rows as i64, stream)).map_err(|e| e.to_string())
+}
+
+/// The rows that leave the trunk: the streams behind the last block, `rows` x 4 x 5120, mixed with its pre vectors, `rows` x 5120 f32.
+///
+/// # Safety
+/// As [`embed`].
+pub unsafe fn mix(h: *const c_void, pre: *const c_void, out: *mut c_void, rows: usize, stream: *mut c_void) -> Result<(), String> {
+    check(dsra_mix(h as _, pre as _, out as _, rows as i64, stream)).map_err(|e| e.to_string())
 }
 
 /// Copy `data` to device memory.

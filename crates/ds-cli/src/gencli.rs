@@ -18,6 +18,7 @@ const USAGE: &str = "dsrs gpu-generate --prompt \"<text>\" [--prompt \"<another>
        dsrs gpu-generate --compare <dir of dsrs ref-generate --dump-dir [--dump-detail]> [--layerwise] [--window 2] [...]
   --prompt        given more than once: the conversations are read one after another, then the replies are written together
   --draft         write with the drafter (needs about 8 GB of VRAM more)
+  --draft-changes tensors of the drafter that are taken from this file (safetensors) instead, and which of its experts are loaded at all
   --draft-temp    x: the drafts of a sampled reply are drawn from the drafter's distribution at x times the temperature of the reply; what is written has the
                   same distribution, but more of these drafts are right. Greedy replies, and those with penalties or biases, always get the drafter's
                   best tokens, as all do by default (0)
@@ -37,19 +38,27 @@ const USAGE: &str = "dsrs gpu-generate --prompt \"<text>\" [--prompt \"<another>
                   ANSWERS (default 0: off)
   --read-bytes    a prompt that is read in bulk goes through the experts in 8 bits, as in the kernels of the CPU, not in fp16: faster; CHANGES THE ANSWERS
                   a little (off unless given)
-  --subs          several settings of all four, as 0.9:0.16;0.8:0.2:0.08;0.8:0.2:0.08:8, compared by --score (each with the exact text) and by --tune
+  --experts-each  an expert is read anew for every row of a window that wants it, which it takes in f32, as before 2026-12-27; else once for all of them, which it
+                  takes in 16 bits: faster, and the same quality (-0.003 +- 0.002 nats a token over 9,399 tokens)
+  --subs          several settings of all five, as 0.9:0.16;0.8:0.2:0.08;0.8:0.2:0.08:8;0.9:0.16:once, compared by --score (each with the exact text) and by --tune
   --dense         a file with the trunk's large dense matrices in 4 bits, which then replace those of the model file; CHANGES THE ANSWERS
   --make-dense    write such a file: the texts of --score-ids, one after another and cut into blocks, show what the matrices see. All layers must be here, in
                   one stage, and VRAM free for a block (12 GB of experts on an RTX 5090)
   --dense-bits    with it: bits for q_b, output_a, output_b, the shared expert's gate and up, and its down (default 4,4,4,4,4); fewer than 4 are only to
                   see what they do to the text: they take as much room as 5
   --test-dense    how good the matrices of such a file are for the texts of --score-ids, beside plainly rounded ones
+  --dump-taps     folder: for every position of the texts of --score-ids what the drafter gets from the trunk (its taps) and the 64 likeliest next tokens, to train a drafter
+                  with; every row goes through all layers, here and on the worker, as many texts at a time as a block of --read-block rows has room for. A block is a shard; finished ones stay,
+                  and the same command goes on behind them. Needs 2 GB of VRAM more, and a worker with room for the block
+  --dump-seconds  begin no new block after so many seconds (default 0: go on to the end)
+  --check-taps    folder: the texts of its shards again in windows of one row and of --window rows, and how far the taps, the distributions and, with --draft, the drafts are apart (with
+                  --dump-taps: after that)
   --read-from     read a prompt of this many tokens or more in bulk (default 80), shorter ones in windows
   --read-block    most rows of a block of a bulk read (default 32768; `serve` takes 8192 at most while replies are written)
   --read-times    n[,..]: time bulk reads of the first n tokens of the prompt, each followed by reads of --follow n[,..] more tokens
                   (default 2048); no generation. With --by-window also reading the same tokens in windows
-  --graph-times   n[,..]: GPU ms of windows of 1, 2, 4 and 8 tokens behind the first n tokens of the prompt, per stage of this process:
-                  the graph alone, every expert in VRAM
+  --graph-times   n[,..]: GPU ms of windows of 1, 2, 3, 4 and 8 tokens at 8 places behind the first n tokens of the prompt (mean, least and most), per stage of
+                  this process: the graph alone, every expert in VRAM; with --subs under each of them, of which only `once` counts here
   --talk          n: requests as a chat client sends them, through the store of conversations: the first n tokens of the prompt, a
                   turn of --follow n[,..] more tokens each, one without the replies, another conversation, and the first one again;
                   --max-tokens per reply
@@ -59,8 +68,11 @@ const USAGE: &str = "dsrs gpu-generate --prompt \"<text>\" [--prompt \"<another>
   --tune          n: speed of the replies to all prompts, one after another and then two at a time, under each --rule, n rounds and one
                   before them that does not count. With --temp the replies are sampled, in every round with another seed, from --seed on (the server's
                   own settings: --temp 1 --top-k 64)
+  --no-pairs      with --tune: only one after another
+  --chances       a file: nothing is timed; --tune replies to each prompt are written token by token, and <file>.<number of the prompt> gets what the drafter and the
+                  trunk say at every position: the chances for tools/flow. Needs --draft-temp and --temp; the shortcuts are the first ones of --subs
   --rule          a drafting rule for --tune, given more than once: changes of ds-spec's settings, as skip=0.5,cum=0.3 (names: conf, cum,
-                  max, skip, cool, rows, gmin, gfloor, gcum, duo, temp for --draft-temp; the empty rule is the present one)
+                  max, skip, cool, rows, gmin, gfloor, gcum, duo, solo, temp for --draft-temp; the empty rule is the present one)
   --raw           tokenise the prompt as plain text after <bos> (no chat template)
   --expert-gb     VRAM for the experts (1e9 bytes); the others are computed on the CPU
   --ram-gb        host memory for the experts (1e9 bytes); what is in neither is read from the GGUF files when it is needed
@@ -88,6 +100,11 @@ pub(crate) fn read_counts(file: &std::path::Path, gguf: &std::path::Path) -> Res
 }
 
 struct Args {
+    dump_taps: Option<PathBuf>,
+    dump_seconds: u64,
+    check_taps: Option<PathBuf>,
+    /// The arguments that change what the trunk says.
+    how: String,
     gguf: PathBuf,
     prompts: Vec<String>,
     max_tokens: usize,
@@ -111,8 +128,10 @@ struct Args {
     by_window: bool,
     talk: usize,
     bench: usize,
+    pairs: bool,
     tune: usize,
     rules: Vec<(String, Config)>,
+    chances: Option<PathBuf>,
     subs: Vec<Sub>,
     make_dense: Option<PathBuf>,
     test_dense: Option<PathBuf>,
@@ -122,7 +141,13 @@ struct Args {
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
+    let changes = ["--dense", "--read-bytes", "--read-sub", "--route-sub", "--miss-skip"];
+    let how = changes.iter().filter_map(|k| args.iter().position(|a| a == k)).map(|i| args[i..].iter().take(if args[i] == "--read-bytes" { 1 } else { 2 }).cloned().collect::<Vec<_>>().join(" "));
     let mut a = Args {
+        dump_taps: None,
+        dump_seconds: 0,
+        check_taps: None,
+        how: how.collect::<Vec<_>>().join(" "),
         gguf: PathBuf::from(MODEL),
         prompts: Vec::new(),
         max_tokens: 128,
@@ -147,13 +172,15 @@ fn parse(args: &[String]) -> Result<Args, String> {
         talk: 0,
         bench: 0,
         tune: 0,
+        pairs: true,
         rules: Vec::new(),
+        chances: None,
         subs: Vec::new(),
         make_dense: None,
         test_dense: None,
         dense_bits: [4; 5],
         graph_times: Vec::new(),
-        opts: EngineOpts::default(),
+        opts: EngineOpts { sub: Sub { once: true, ..Sub::default() }, ..EngineOpts::default() },
     };
     let (mut remote, mut key_file, mut first, mut timeout, mut wait, mut fmt) = (Vec::new(), None, 20usize, 60u64, 0u64, RowFmt::F32);
     let (mut counts, mut rules) = (None, Vec::new());
@@ -185,6 +212,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 a.opts.sub.bytes = true;
                 value = false
             }
+            "--experts-each" => {
+                a.opts.sub.once = false;
+                value = false
+            }
             "--subs" => a.subs = v(i)?.split(';').map(sub_of).collect::<Option<_>>().ok_or("--subs")?,
             "--read-block" => a.opts.read_block = v(i)?.parse().map_err(|_| "--read-block")?,
             "--read-times" => a.read_times = list(&v(i)?).ok_or("--read-times")?,
@@ -192,8 +223,13 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--talk" => a.talk = v(i)?.parse().map_err(|_| "--talk")?,
             "--graph-times" => a.graph_times = list(&v(i)?).ok_or("--graph-times")?,
             "--bench" => a.bench = v(i)?.parse().map_err(|_| "--bench")?,
+            "--no-pairs" => {
+                a.pairs = false;
+                value = false
+            }
             "--tune" => a.tune = v(i)?.parse().map_err(|_| "--tune")?,
             "--rule" => rules.push(v(i)?),
+            "--chances" => a.chances = Some(PathBuf::from(v(i)?)),
             "--remote-f16" => {
                 fmt = RowFmt::F16;
                 value = false
@@ -216,6 +252,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--dense" => a.opts.dense = Some(std::sync::Arc::new(ds_engine::dense::Dense::open(std::path::Path::new(&v(i)?))?)),
             "--make-dense" => a.make_dense = Some(PathBuf::from(v(i)?)),
             "--test-dense" => (a.make_dense, a.test_dense) = (Some(PathBuf::new()), Some(PathBuf::from(v(i)?))),
+            "--dump-taps" => a.dump_taps = Some(PathBuf::from(v(i)?)),
+            "--dump-seconds" => a.dump_seconds = v(i)?.parse().map_err(|_| "--dump-seconds")?,
+            "--check-taps" => a.check_taps = Some(PathBuf::from(v(i)?)),
             "--dense-bits" => a.dense_bits = v(i)?.split(',').map(|b| b.parse().ok()).collect::<Option<Vec<u32>>>().and_then(|b| b.try_into().ok()).ok_or("--dense-bits: five numbers")?,
             "--ram-gb" => a.opts.ram_bytes = (v(i)?.parse::<f64>().map_err(|_| "--ram-gb")? * 1e9) as usize,
             "--expert-gb" => a.opts.expert_bytes = (v(i)?.parse::<f64>().map_err(|_| "--expert-gb")? * 1e9) as usize,
@@ -226,6 +265,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 a.opts.draft = true;
                 value = false
             }
+            "--draft-changes" => a.opts.draft_changes = Some(PathBuf::from(v(i)?)),
             "--score" => {
                 a.score = true;
                 value = false
@@ -257,8 +297,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
     let present = config(&a);
     a.rules = rules.into_iter().map(|r| rule(&r, present).map(|c| (r, c))).collect::<Option<_>>().ok_or("--rule: name=value,..")?;
     a.score |= !a.score_ids.is_empty();
-    if a.prompts.is_empty() && a.compare.is_none() && a.score_ids.is_empty() {
+    if a.prompts.is_empty() && a.compare.is_none() && a.score_ids.is_empty() && a.check_taps.is_none() {
         return Err("--prompt is required".into());
+    }
+    if a.dump_taps.is_some() && a.score_ids.is_empty() {
+        return Err("--dump-taps: the texts come with --score-ids".into());
     }
     if a.bench > 0 && a.prompts.len() != 2 {
         return Err("--bench: two prompts".into());
@@ -312,6 +355,7 @@ fn rule(s: &str, mut c: Config) -> Option<Config> {
             "gfloor" => c.guess_floor = v.parse().ok()?,
             "gcum" => c.guess_cum = v.parse().ok()?,
             "duo" => c.duo_draft = v.parse().ok()?,
+            "solo" => c.solo = v.parse().ok()?,
             "temp" => c.draft_temp = draft_temp(v)?,
             _ => return None,
         }
@@ -322,8 +366,8 @@ fn rule(s: &str, mut c: Config) -> Option<Config> {
 fn config(a: &Args) -> Config {
     let c = Config { draft_temp: a.draft_temp, ..Config::default() };
     // without a worker there are no guesses of the next window, and they alone lift the share of right first drafts, which begins below `skip_below`: a single reply
-    // would never be drafted
-    let c = if a.opts.remote.is_none() { Config { skip_below: 0.0, guess_rows: 0, ..c } } else { c };
+    // would never be drafted. (The other cuts are those of before 2026-12-27: the new ones were not measured on one PC.)
+    let c = if a.opts.remote.is_none() { Config { conf_min: 0.5, cum_min: 0.4, cool_down: true, skip_below: 0.0, guess_rows: 0, solo: false, ..c } } else { c };
     if a.opts.draft { c } else { Config { max_drafts: 0, guess_rows: 0, ..c } }
 }
 
@@ -404,12 +448,25 @@ fn run_inner(a: &Args) -> Result<(), String> {
         return read_times(&mut eng, a, &prompts[0]);
     }
     for &n in &a.graph_times {
-        let ids = prompts[0].get(..n + 8).ok_or("--graph-times: the prompt is shorter")?;
-        eng.reset();
-        eng.feed(0, &ids[..n], a.window)?;
-        for t in [1, 2, 4, 8] {
-            let ms = eng.graph_ms(0, &ids[n..n + t], 200)?;
-            println!("GRAPH behind {n} tokens, T = {t}: {} ms ({})", ms.iter().map(|x| format!("{x:.3}")).collect::<Vec<_>>().join(" + "), eng.stages().iter().map(|s| format!("{:?}", s.layers())).collect::<Vec<_>>().join(", "));
+        // the rows of a window share experts, here more and there less: the mean of several places in the text
+        const PLACES: usize = 8;
+        const APART: usize = 24;
+        let ids = prompts[0].get(..n + PLACES * APART).ok_or("--graph-times: the prompt is shorter")?;
+        for sub in asked(a) {
+            eng.set_sub(sub);
+            eng.reset();
+            eng.feed(0, &ids[..n], a.window)?;
+            let mut all = vec![vec![Vec::new(); 5]; eng.stages().len()];
+            for p in (n..ids.len()).step_by(APART) {
+                for (k, t) in [1, 2, 3, 4, 8].into_iter().enumerate() {
+                    eng.graph_ms(0, &ids[p..p + t], 40)?.into_iter().zip(&mut all).for_each(|(ms, a)| a[k].push(ms));
+                }
+                eng.feed(0, &ids[p..p + APART], a.window)?;
+            }
+            for (k, t) in [1, 2, 3, 4, 8].into_iter().enumerate() {
+                let ms = all.iter().map(|a| { let v = &a[k]; format!("{:.3} ({:.3} - {:.3})", v.iter().sum::<f64>() / v.len() as f64, v.iter().copied().fold(f64::MAX, f64::min), v.iter().copied().fold(0.0, f64::max)) }).collect::<Vec<_>>().join(" + ");
+                println!("GRAPH behind {n} tokens, T = {t}{}: {ms} ms ({})", if sub.once { ", experts once" } else { "" }, eng.stages().iter().map(|s| format!("{:?}", s.layers())).collect::<Vec<_>>().join(", "));
+            }
         }
     }
     if !a.graph_times.is_empty() {
@@ -418,6 +475,9 @@ fn run_inner(a: &Args) -> Result<(), String> {
     if a.bench > 0 {
         return bench(&mut eng, a, &prompts, tok.eos_id());
     }
+    if let Some(f) = &a.chances {
+        return chances(&mut eng, a, &prompts, tok.eos_id(), f);
+    }
     if a.tune > 0 {
         return tune(&mut eng, a, &prompts, tok.eos_id());
     }
@@ -425,6 +485,16 @@ fn run_inner(a: &Args) -> Result<(), String> {
         return talk(&mut eng, a, &prompts[0], tok.eos_id());
     }
     let eos = tok.eos_id();
+    if let Some(p) = &a.dump_taps {
+        let model = a.gguf.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        crate::tapscli::dump(&mut eng, p, &a.score_ids, a.dump_seconds, &model, &a.how)?;
+        if a.check_taps.is_none() {
+            return Ok(());
+        }
+    }
+    if let Some(p) = &a.check_taps {
+        return crate::tapscli::check(&mut eng, p, a.window, a.opts.draft);
+    }
     if let Some(p) = &a.make_dense {
         let ids: Vec<u32> = a.score_ids.iter().flat_map(|t| t.ids.iter().copied()).collect();
         // whole texts of a block of a read each, the rest is left out unless it is all there is
@@ -560,13 +630,14 @@ fn drafting(c: &Counts) -> String {
     s + &format!("; all logits asked for {} times in {} tokens, {:.2} ms each", c.all, c.tokens, 1e3 * c.all_s / c.all.max(1) as f64)
 }
 
-/// `0.9:0.16`, or with a third number for [`Sub::read`], and `:8` behind it for [`Sub::bytes`].
+/// `0.9:0.16`, or with a third number for [`Sub::read`], and `:8` behind it for [`Sub::bytes`]; `:once` at the end for [`Sub::once`].
 fn sub_of(s: &str) -> Option<Sub> {
+    let (s, once) = s.trim().strip_suffix(":once").map_or((s, false), |s| (s, true));
     let v: Vec<f32> = s.split(':').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
     match v[..] {
-        [rho, skip] => Some(Sub { rho, skip, ..Sub::default() }),
-        [rho, skip, read] => Some(Sub { rho, skip, read, bytes: false }),
-        [rho, skip, read, 8.0] => Some(Sub { rho, skip, read, bytes: true }),
+        [rho, skip] => Some(Sub { rho, skip, once, ..Sub::default() }),
+        [rho, skip, read] => Some(Sub { rho, skip, read, bytes: false, once }),
+        [rho, skip, read, 8.0] => Some(Sub { rho, skip, read, bytes: true, once }),
         _ => None,
     }
 }
@@ -586,11 +657,11 @@ fn subs(a: &Args) -> Vec<Sub> {
 
 /// A text to score.
 #[derive(Clone)]
-struct Text {
-    name: String,
+pub(crate) struct Text {
+    pub name: String,
     /// Its first tokens, which do not count.
-    head: usize,
-    ids: Vec<u32>,
+    pub head: usize,
+    pub ids: Vec<u32>,
 }
 
 fn read_texts(s: &str) -> Option<Vec<Text>> {
@@ -743,13 +814,38 @@ fn bench(eng: &mut Engine, a: &Args, prompts: &[Vec<u32>], eos: Option<u32>) -> 
     Ok(())
 }
 
+/// `--chances`.
+fn chances(eng: &mut Engine, a: &Args, prompts: &[Vec<u32>], eos: Option<u32>, file: &std::path::Path) -> Result<(), String> {
+    let mut sampler = Sampler::new(sampling(a)).map_err(|e| e.to_string())?;
+    let temp = config(a).draws_at(&sampling(a));
+    if temp <= 0.0 || !a.opts.draft {
+        return Err("--chances: --draft, --temp and --draft-temp".into());
+    }
+    eng.set_sub(asked(a)[0]);
+    let mut out = vec![Vec::new(); prompts.len()];
+    for round in 1..=a.tune.max(1) {
+        let sampling = SamplerConfig { seed: a.seed.wrapping_add(round as u64), ..sampling(a) };
+        for (k, p) in prompts.iter().enumerate() {
+            eng.reset();
+            let t0 = Instant::now();
+            let logits = eng.feed(0, p, a.window)?;
+            let first = ds_spec::check(&Dist::from_logits(&mut sampler, &logits, p).map_err(|e| e.to_string())?, None, sampling.seed, p.len() as u64);
+            let n = eng.chances(0, first, a.max_tokens, &sampling, temp, eos, &mut out[k])?.len();
+            let f = PathBuf::from(format!("{}.{k}", file.display()));
+            std::fs::write(&f, &out[k]).map_err(|e| format!("{}: {e}", f.display()))?;
+            println!("CHANCES prompt {k}, round {round}: {n} tokens, {:.1} s", t0.elapsed().as_secs_f64());
+        }
+    }
+    Ok(())
+}
+
 /// `--tune`.
 fn tune(eng: &mut Engine, a: &Args, prompts: &[Vec<u32>], eos: Option<u32>) -> Result<(), String> {
     let mut sampler = Sampler::new(sampling(a)).map_err(|e| e.to_string())?;
     let mut choose = |_: usize, n: &Next, before: &[u32]| if a.temp > 0.0 { n.dist(&mut sampler, before) } else { n.best().map(Dist::point) };
     let subs = asked(a);
     let rules: Vec<(String, Config, Sub)> = a.rules.iter().flat_map(|(n, c)| subs.iter().map(move |&s| (format!("{n}; {}:{}", s.rho, s.skip), *c, s))).collect();
-    let cases: Vec<&[Vec<u32>]> = prompts.chunks(1).chain(prompts.chunks_exact(2)).collect();
+    let cases: Vec<&[Vec<u32>]> = prompts.chunks(1).chain(prompts.chunks_exact(2).filter(|_| a.pairs)).collect();
     // per rule and case: seconds, and what each reply did, summed over the rounds
     let mut sums = vec![vec![(0.0f64, vec![Counts::default(); 2]); cases.len()]; rules.len()];
     // per rule, alone and in pairs: what the stages here and the worker did
@@ -783,14 +879,15 @@ fn tune(eng: &mut Engine, a: &Args, prompts: &[Vec<u32>], eos: Option<u32>) -> R
         let ones: Vec<f64> = one.iter().map(|(s, c)| rate(&c[0], *s)).collect();
         let twos: Vec<f64> = two.iter().flat_map(|(s, c)| [rate(&c[0], *s), rate(&c[1], *s)]).collect();
         let list = |v: &[f64]| v.iter().map(|x| format!("{x:.1}")).collect::<Vec<_>>().join(" ");
-        println!("RULE [{name}] alone {:.1} ({}), in pairs {:.1} ({})", mean(&ones), list(&ones), mean(&twos), list(&twos));
+        let pairs = if twos.is_empty() { String::new() } else { format!(", in pairs {:.1} ({})", mean(&twos), list(&twos)) };
+        println!("RULE [{name}] alone {:.1} ({}){pairs}", mean(&ones), list(&ones));
         for (s, c) in one {
             println!("  {}", speed(&c[0], *s));
         }
         for (s, c) in two {
             println!("  pair: {} | {}", speed(&c[0], *s), speed(&c[1], *s));
         }
-        for ((what, (s, c, w)), sums) in ["alone", "in pairs"].iter().zip(work).zip([one, two]) {
+        for ((what, (s, c, w)), sums) in ["alone", "in pairs"].iter().zip(work).zip([one, two]).filter(|(_, sums)| !sums.is_empty()) {
             let mut all = Counts::default();
             sums.iter().flat_map(|x| &x.1).for_each(|c| all.add(c));
             println!("  {what}: {}", drafting(&all));
@@ -1046,13 +1143,13 @@ mod tests {
         assert_eq!((s.temperature, s.top_k, s.seed), (1.0, 64, 5));
         // the empty rule is the present one, whatever the order of the arguments
         let rules: Vec<(f32, f32)> = a.rules.iter().map(|r| (r.1.draft_temp, r.1.skip_below)).collect();
-        assert_eq!(rules, [(0.8, 0.75), (0.0, 0.5), (1.25, 0.75)]);
+        assert_eq!(rules, [(0.8, 0.02), (0.0, 0.5), (1.25, 0.02)]);
         // the server gets it with the other rules
         let c = engine_args(&args(&base)).unwrap().2;
         assert_eq!(c, Config { draft_temp: 0.8, ..Config::default() });
         assert_eq!(engine_args(&args(&[&["--draft"], &two[..]].concat())).unwrap().2, Config::default());
         // one PC has no guesses, which would begin the drafts
-        assert_eq!(engine_args(&args(&["--draft"])).unwrap().2, Config { skip_below: 0.0, guess_rows: 0, ..Config::default() });
+        assert_eq!(engine_args(&args(&["--draft"])).unwrap().2, Config { conf_min: 0.5, cum_min: 0.4, cool_down: true, skip_below: 0.0, guess_rows: 0, solo: false, ..Config::default() });
         for bad in ["-1", "nan", "inf", "x"] {
             assert!(parse(&args(&["--prompt", "x", "--draft-temp", bad])).is_err() && rule(&format!("temp={bad}"), Config::default()).is_none(), "{bad}");
         }

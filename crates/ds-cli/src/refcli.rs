@@ -323,3 +323,29 @@ fn run_inner(a: &Args) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// `chat-ids <model directory> <replies>`: a line for `--score-ids` for every reply of the conversations in a file (JSON lines: id, messages, think): the prompt as the server makes it, which does not count, and the
+/// reply as the model wrote it, with its end.
+pub fn chat_ids(a: &[String]) {
+    use ds_core::Json;
+    use ds_serve::chat::{ChatInput, Effort, Template};
+    let set = ds_gguf::GgufSet::open_paths(&shards(Path::new(&a[0])).unwrap()).unwrap();
+    let tok = tokenizer(&set).unwrap();
+    let ds = ds_serve::template_ds::DeepSeek { default_effort: Effort::High };
+    for l in std::fs::read_to_string(&a[1]).unwrap().lines().filter(|l| !l.is_empty()) {
+        let j = Json::parse(l).unwrap();
+        let of = |j: &Json, k: &str| j.get(k).and_then(Json::as_str).unwrap_or_default().to_string();
+        let messages = j.get("messages").and_then(Json::as_arr).unwrap().to_vec();
+        let think = matches!(j.get("think"), Some(Json::Bool(true)));
+        for (k, m) in messages.iter().enumerate().filter(|(_, m)| of(m, "role") == "assistant") {
+            let chat = ChatInput { messages: messages[..k].to_vec(), tools: Vec::new(), tool_choice: None, effort: Some(if think { Effort::Low } else { Effort::Off }), picture_spans: Vec::new() };
+            let p = ds.encode(&tok, &chat).unwrap();
+            let mut ids: Vec<u32> = p.units.iter().map(|u| match u { ds_core::engine::PromptUnit::Tok(t) => *t, _ => panic!("a picture") }).collect();
+            let head = ids.len();
+            let thought = if p.in_thinking { of(m, "reasoning_content") + "</think>" } else { String::new() };
+            ids.extend(tok.encode(&(thought + &of(m, "content")), false));
+            ids.push(ds.stop_ids(&tok)[0]);
+            println!("{}-{k} {head} {}", of(&j, "id"), ids.iter().map(u32::to_string).collect::<Vec<_>>().join(" "));
+        }
+    }
+}

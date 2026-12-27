@@ -3,6 +3,7 @@
 #include "xb.h"
 #include "trunk.h"
 #include "await.h"
+#include "xs.h"
 #include <cuda_runtime.h>
 #include <algorithm>
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <map>
 #include <new>
+#include <tuple>
 #include <vector>
 
 int32_t dsc_fail_(cudaError_t e, const char* where);
@@ -31,6 +33,7 @@ struct Dev {
     uint32_t seq, err;
     uint32_t first, agreed;  // see DssFeed; agreed: for a pair
     uint32_t n_miss[DSS_MAX_LAYERS][TM];
+    uint32_t here[TM];  // of the layer whose experts were picked last, as Jobs
     uint32_t seen[DSS_MAX_ENG];  // see DslAwait
     float pre[TM * HC];
     float rope[2][TRK_ROPE];  // of the layers without and with compressed rows
@@ -40,6 +43,7 @@ struct Jobs {
     XbGroup down_groups[TM * KE];
     DscGemvJob gu_jobs[TM * 2 * KE];
     DscGemvJob down_jobs[TM * KE];
+    const void* blob[TM * KE];
 };
 
 // What the host gives a window, into VRAM. Block 0: rows, pre vectors and expert table changes, of which the first ones are read along with
@@ -234,7 +238,7 @@ struct Stage {
     DslSide side = {};
     cudaEvent_t picked = nullptr;  // a layer has picked its experts
     float *later_e = nullptr, *later_kv = nullptr;  // see DslLater, for the second Engram layer
-    std::map<std::pair<int, int>, cudaGraphExec_t> graphs;  // (rows, position bucket)
+    std::map<std::tuple<int, int, int>, cudaGraphExec_t> graphs;  // rows, position bucket, DSL_ONCE
 };
 
 int bucket(int cap) {
@@ -243,13 +247,19 @@ int bucket(int cap) {
     return b;
 }
 
+// `once`: DslFast.on has DSL_ONCE, if the stage can do it.
+std::tuple<int, int, bool> key_of(const Stage* st, int t, int cap, bool once) {
+    const auto can = [](const DssLayer& y) { return xs_ok(y.w->fmt_exp_gu, y.w->fmt_exp_down, y.w->fe) && y.up_off % 16 == 0 && y.down_off % 16 == 0; };
+    return {t, bucket(cap), once && st->fast && std::all_of(st->layers.begin(), st->layers.end(), can)};
+}
+
 // Can layer l guess for a later one? Two matrices share a kernel unless they are F32.
 bool guesses(const Stage* st, int l) {
     const auto small = [&](int k) { return st->layers[k].w->fmt_gate_inp != 0; };
     return st->feed.came && !(st->pair.mine && st->pair.second) && l + DSS_AHEAD < (int) st->layers.size() && small(l) && small(l + DSS_AHEAD);
 }
 
-int32_t launch_all(Stage* st, int T, int cap) {
+int32_t launch_all(Stage* st, int T, int cap, bool once_each) {
     cudaStream_t s = st->s;
     DssHost* H = st->host;
     const bool fast = st->fast, once = st->layers[0].first;
@@ -311,10 +321,13 @@ int32_t launch_all(Stage* st, int T, int cap) {
             ahead.guess = &H->guess[l];
         }
         const TrkJobs jobs = {table, st->zero, b, y.up_off, y.down_off, st->jobs->gu_groups, st->jobs->down_groups, st->jobs->gu_jobs, st->jobs->down_jobs,
-                              &H->req[l], second ? nullptr : H->x, st->dev->n_miss[l], &st->dev->seq, ahead};
+                              &H->req[l], second ? nullptr : H->x, st->dev->n_miss[l], &st->dev->seq, ahead, once_each ? st->jobs->blob : nullptr, st->dev->here};
+        const uint32_t* const here = once_each ? st->dev->here : nullptr;
         const TrkSwap swaps[3] = {swap(l, 0), swap(l, 1), l ? swap(l - 1, 1) : TrkSwap{}};
         if (fast) {
-            if (l) f = {1, st->bufs[l - 1].nch_down, second ? nullptr : H->y, st->dev->n_miss[l - 1]};
+            if (l) f = {1, once_each ? 1 : st->bufs[l - 1].nch_down, second ? nullptr : H->y, st->dev->n_miss[l - 1]};
+            if (l) f.here = here;
+            if (once_each) f.on |= DSL_ONCE;
             if (y.tap && !second) f.tap = H->out.tap[y.tap - 1];
             if (y.last && !second) f.x_out = H->out.x;
             f.rope = st->dev->rope[y.ratio > 0];
@@ -351,7 +364,7 @@ int32_t launch_all(Stage* st, int T, int cap) {
             k_jobs<<<1, TM * KE, 0, s>>>(a);
             CK(cudaGetLastError());
         }
-        const DslPartB pb = {st->jobs->gu_groups, st->jobs->down_groups, st->jobs->gu_jobs, st->jobs->down_jobs, second ? nullptr : H->y, st->dev->n_miss[l]};
+        const DslPartB pb = {st->jobs->gu_groups, st->jobs->down_groups, st->jobs->gu_jobs, st->jobs->down_jobs, second ? nullptr : H->y, st->dev->n_miss[l], st->jobs->blob, y.up_off, y.down_off, here};
         // the kernel that waits for the host takes 1 us also when it need not: it goes on the branch of the shared expert, which ends before the
         // routed ones do
         cudaStream_t w = s;
@@ -468,6 +481,8 @@ extern "C" int32_t dss_create(const DssLayer* layers, int32_t n, const DssSideSp
                     ck(cudaMalloc((void**) &st->later_kv, (size_t) TM * (HC + 1) * D * sizeof(float)), "dss_create");
                 }
             }
+            // The SM on which it waits for the host has room then for a block of a kernel that needs much shared memory (xs.cu); in the other mode that block has to wait too.
+            ck(cudaFuncSetAttribute(k_wait, cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared), "dss_create");
             ck(cudaDeviceSynchronize(), "dss_create");
         }
     }
@@ -609,17 +624,17 @@ extern "C" int32_t dss_mover_copy(void* p, void* dst, const void* src, uint64_t 
     return 0;
 }
 
-extern "C" int32_t dss_prepare(void* p, int32_t t, int32_t cap, double* ms) {
+extern "C" int32_t dss_prepare(void* p, int32_t t, int32_t cap, int32_t once, double* ms) {
     Stage* st = (Stage*) p;
     if (ms) *ms = 0.0;
     if (t < 1 || t > TM || cap < 1) return dsc_fail_(cudaErrorInvalidValue, "dss_prepare: window");
-    const std::pair<int, int> key(t, bucket(cap));
+    const auto key = key_of(st, t, cap, once);
     if (st->graphs.count(key)) return 0;
     const auto t0 = std::chrono::steady_clock::now();
     cudaGraph_t g = nullptr;
     cudaGraphExec_t ge = nullptr;
     CK(cudaStreamBeginCapture(st->s, cudaStreamCaptureModeThreadLocal));
-    const int32_t rc = launch_all(st, t, key.second);
+    const int32_t rc = launch_all(st, t, std::get<1>(key), std::get<2>(key));
     const cudaError_t ce = cudaStreamEndCapture(st->s, &g);
     if (rc) {
         if (g) cudaGraphDestroy(g);
@@ -634,10 +649,10 @@ extern "C" int32_t dss_prepare(void* p, int32_t t, int32_t cap, double* ms) {
     return 0;
 }
 
-extern "C" int32_t dss_launch(void* p, int32_t t, int32_t cap) {
+extern "C" int32_t dss_launch(void* p, int32_t t, int32_t cap, int32_t once) {
     Stage* st = (Stage*) p;
-    CKD(dss_prepare(p, t, cap, nullptr));
-    CK(cudaGraphLaunch(st->graphs[std::pair<int, int>(t, bucket(cap))], st->s));
+    CKD(dss_prepare(p, t, cap, once, nullptr));
+    CK(cudaGraphLaunch(st->graphs[key_of(st, t, cap, once)], st->s));
     const cudaError_t q = cudaStreamQuery(st->s);  // makes the driver submit the work now
     if (q != cudaSuccess && q != cudaErrorNotReady) return dsc_fail_(q, "dss_launch");
     return 0;
@@ -649,7 +664,7 @@ extern "C" int32_t dss_sync(void* p) {
 }
 extern "C" int32_t dss_n_graphs(void* p) { return (int32_t) ((Stage*) p)->graphs.size(); }
 
-extern "C" int32_t dss_time(void* p, void* other, const int32_t* devices, int32_t t, int32_t cap, int32_t repeats, double* out_ms) {
+extern "C" int32_t dss_time(void* p, void* other, const int32_t* devices, int32_t t, int32_t cap, int32_t once, int32_t repeats, double* out_ms) {
     struct Card {
         Stage* st;
         cudaGraphExec_t g;
@@ -661,8 +676,8 @@ extern "C" int32_t dss_time(void* p, void* other, const int32_t* devices, int32_
         Card& c = card[i];
         c.st = (Stage*) (i ? other : p);
         CK(on(i));
-        CKD(dss_prepare(c.st, t, cap, nullptr));
-        c.g = c.st->graphs[std::pair<int, int>(t, bucket(cap))];
+        CKD(dss_prepare(c.st, t, cap, once, nullptr));
+        c.g = c.st->graphs[key_of(c.st, t, cap, once)];
         CK(cudaEventCreate(&c.a));
         CK(cudaEventCreate(&c.b));
     }

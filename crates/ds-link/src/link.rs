@@ -32,6 +32,8 @@ use std::time::{Duration, Instant, SystemTime};
 const NO_PATH: usize = usize::MAX;
 /// Connections of a session, at most.
 const MAX_PATHS: usize = 16;
+/// Bytes of a window of two rows and its answer, in fp32: what the path for windows is chosen by.
+const WINDOW_BYTES: f64 = 330e3;
 /// Kinds of sessions ([`LinkConfig::kind`]).
 const KINDS: usize = 2;
 const HB_ID_BIT: u64 = 1 << 63;
@@ -54,7 +56,7 @@ pub struct LinkConfig {
     pub max_msg: usize,
     /// most bytes of a message in a frame: bulk messages (latency frames interleave between them) ...
     pub chunk: usize,
-    /// ... and others: the first bytes are on their way, and checked over there, while the next ones are being tagged
+    /// ... and others: the first bytes are on their way while the next ones are being copied. (All of a window in one frame: 3 rows take 70 us longer.)
     pub chunk_small: usize,
     pub max_frame: usize,
     pub send_timeout: Duration,
@@ -75,6 +77,12 @@ pub struct LinkConfig {
     /// ... unless all others have less than this part of its goodput
     pub busy_share: f64,
     pub reply_cache_bytes: usize,
+    /// So long after the last window or answer a thread that waits for the next one in [`Link::recv_timeout`] stays awake: one that sleeps takes 20 to 100 us
+    /// to come back. (The threads that read the sockets sleep: awake beside others that are, they wait for their turn, and 1 window in 7 for more than 1 ms.)
+    pub awake: Duration,
+    /// Meanwhile it, or whoever calls [`Link::try_recv`] again and again, sends an empty frame there and back so often: after some ms of quiet the first
+    /// message takes 0.1 to 0.3 ms longer on its way. Zero: never.
+    pub warm: Duration,
 }
 
 impl LinkConfig {
@@ -104,6 +112,8 @@ impl LinkConfig {
             busy_window: Duration::from_millis(20),
             busy_share: 0.5,
             reply_cache_bytes: 64 << 20,
+            awake: Duration::from_millis(20),
+            warm: Duration::from_micros(200),
         }
     }
 }
@@ -203,6 +213,9 @@ struct Conn {
     /// thread ever waits behind a writer that is blocked inside write()
     deferred: Mutex<Vec<(Header, Vec<u8>)>>,
     has_deferred: AtomicBool,
+    /// Acknowledgements written here of which nobody knows whether they were read, with the first ping that was sent after them: its answer tells.
+    /// If the connection ends before, they go over another one.
+    acked: Mutex<Vec<(u64, Vec<AckItem>)>>,
 }
 
 /// Reads with a short socket timeout so that a reader thread notices `dead` even when the
@@ -274,6 +287,15 @@ impl Conn {
             }
         }
     }
+
+    /// Unless something else is being sent, which does as well.
+    fn keep_warm(&self, flags: u16) -> std::io::Result<()> {
+        match self.tx.try_lock() {
+            Ok(mut g) => self.write_locked(&mut g, &Header { ty: T_WARM, flags, conv: 0, seq: 0, len: 0, aux: 0 }, &[]),
+            Err(_) => Ok(()),
+        }
+    }
+
     fn kill(&self) {
         self.dead.store(true, SeqCst);
         let _ = self.sock.shutdown(Shutdown::Both);
@@ -372,6 +394,7 @@ struct RecvState {
     bulk: VecDeque<Incoming>,
 }
 
+#[derive(Clone, Copy)]
 struct AckItem {
     conv: u32,
     bulk: bool,
@@ -388,6 +411,8 @@ struct Inner {
     paths: Mutex<Vec<PathState>>,
     lat_path: AtomicUsize,
     lat_cnt: AtomicU64,
+    /// The server has not measured its paths: once it has been asked for a window, it answers on the path on which the last one came.
+    led: AtomicBool,
     last_lat_us: AtomicU64,
     gen: AtomicU64,
     send: Mutex<SendState>,
@@ -408,6 +433,16 @@ struct Inner {
     resend_cv: Condvar,
     replay_q: Mutex<VecDeque<Cached>>,
     acks: Mutex<Sender<AckItem>>,
+    /// Acknowledgements that are not written yet.
+    acks_open: AtomicUsize,
+    /// Windows that the worker has not answered.
+    open: AtomicUsize,
+    /// Until when (`now_us`) the next message of a window is waited for without sleeping, see [`LinkConfig::awake`].
+    awake_until: AtomicU64,
+    /// Messages that were put into `recv`, and ends of the link.
+    arrived: AtomicU64,
+    /// When the last frame was sent that keeps the way warm.
+    warmed: AtomicU64,
     probes: Mutex<HashMap<u64, Sender<Duration>>>,
     probe_id: AtomicU64,
     hb_id: AtomicU64,
@@ -427,7 +462,56 @@ impl Inner {
 
     fn spawn(self: &Arc<Self>, name: &str, f: impl FnOnce() + Send + 'static) {
         let h = thread::Builder::new().name(name.to_string()).spawn(f).expect("spawn thread");
-        lock(&self.threads).push(h);
+        let mut all = lock(&self.threads);
+        all.retain(|h| !h.is_finished());
+        all.push(h);
+    }
+
+    fn ack(&self, a: AckItem) {
+        self.acks_open.fetch_add(1, SeqCst);
+        let _ = lock(&self.acks).send(a);
+    }
+
+    /// A connection has ended: the acknowledgements that the other side may not have read. (One that comes twice does no harm.)
+    fn ack_again(&self, c: &Conn) {
+        let all = std::mem::take(&mut *lock(&c.acked));
+        all.into_iter().flat_map(|a| a.1).for_each(|a| self.ack(a));
+    }
+
+    /// The other side has said goodbye, on every connection there was.
+    fn left(&self) -> bool {
+        self.peer_bye.load(SeqCst) && lock(&self.paths).iter().all(|p| p.conn.is_none())
+    }
+
+    /// A window or an answer comes or goes.
+    fn window(&self, asked: bool) {
+        let now = self.now_us();
+        let old = self.awake_until.swap(now + self.cfg.awake.as_micros() as u64, Relaxed);
+        // (a window may have ended without an answer: the count begins anew after a pause)
+        let _ = self.open.try_update(Relaxed, Relaxed, |n| Some(if now > old { asked as usize } else if asked { n + 1 } else { n.saturating_sub(1) }));
+    }
+
+    /// Is it the other side that has something to do, and was there a window not long ago?
+    fn expects(&self) -> bool {
+        (self.open.load(Relaxed) > 0) != self.server && self.now_us() < self.awake_until.load(Relaxed)
+    }
+
+    /// Keep the way warm: from a thread that waits without sleeping.
+    fn tend(&self) {
+        if !self.cfg.warm.is_zero() && self.expects() {
+            let (now, last) = (self.now_us(), self.warmed.load(Relaxed));
+            if now >= last + self.cfg.warm.as_micros() as u64 && self.warmed.compare_exchange(last, now, Relaxed, Relaxed).is_ok() {
+                let conn = lock(&self.paths).get(self.lat_path.load(Relaxed)).and_then(|p| p.conn.clone());
+                if let Some(c) = conn {
+                    let _ = c.keep_warm(0); // (its reader will see an error)
+                }
+            }
+        }
+    }
+
+    fn wake_receivers(&self) {
+        self.arrived.fetch_add(1, SeqCst);
+        self.recv_cv.notify_all();
     }
 
     // ---- attaching connections
@@ -453,9 +537,15 @@ impl Inner {
             waiting: AtomicU64::new(0),
             deferred: Mutex::new(Vec::new()),
             has_deferred: AtomicBool::new(false),
+            acked: Mutex::new(Vec::new()),
         });
         let old = {
             let mut ps = lock(&self.paths);
+            // (close_now takes the connections under this lock after it has set `closed`)
+            if self.closed.load(SeqCst) {
+                drop(ps);
+                return say_gone(stream, conn.tx.lock().unwrap_or_else(|e| e.into_inner()).tag.clone());
+            }
             while ps.len() <= idx {
                 let name = format!("path{}", ps.len());
                 ps.push(PathState::new(name, None));
@@ -476,6 +566,7 @@ impl Inner {
             // the peer reconnected before we noticed the old connection die: what it
             // carried must go again
             o.kill();
+            self.ack_again(&o);
             let keys: Vec<PKey> = {
                 let mut s = lock(&self.send);
                 s.pending
@@ -499,7 +590,7 @@ impl Inner {
     }
 
     fn send_ping(self: &Arc<Self>, conn: &Arc<Conn>) {
-        let id = HB_ID_BIT | self.hb_id.fetch_add(1, Relaxed);
+        let id = HB_ID_BIT | self.hb_id.fetch_add(1, SeqCst);
         let mut body = [0u8; 16];
         body[..8].copy_from_slice(&id.to_le_bytes());
         body[8..16].copy_from_slice(&self.now_us().to_le_bytes());
@@ -549,15 +640,24 @@ impl Inner {
                         break;
                     }
                 }
+                T_WARM => {
+                    if hdr.flags & F_LAST == 0 && conn.keep_warm(F_LAST).is_err() {
+                        break;
+                    }
+                }
                 T_PONG => self.on_pong(&conn, &payload),
                 T_ACK => self.on_ack(&payload),
                 T_BYE => {
                     self.peer_bye.store(true, SeqCst);
                     bye = true;
-                    self.recv_cv.notify_all();
+                    self.wake_receivers();
                     break;
                 }
                 T_RUN | T_RUN_OK | T_DISCARD | T_COMMIT | T_ABORT | T_ABORT_OK | T_CONTROL | T_BULK => {
+                    if self.server && hdr.ty == T_RUN && (self.lat_path.load(Relaxed) != conn.idx || !self.led.load(Relaxed)) {
+                        self.led.store(true, SeqCst);
+                        self.lat_path.store(conn.idx, SeqCst);
+                    }
                     let key = (hdr.ty, hdr.conv, hdr.seq);
                     let (len, after) = (hdr.len as usize, hdr.aux as usize);
                     if (hdr.flags & F_LAST != 0) != (after == 0) {
@@ -596,6 +696,7 @@ impl Inner {
         }
         if bye {
             // the peer said goodbye: not a failure, nothing to re-send
+            conn.dead.store(true, SeqCst);
             let mut ps = lock(&self.paths);
             if ps[conn.idx].conn.as_ref().map(|c| c.gen) == Some(conn.gen) {
                 ps[conn.idx].conn = None;
@@ -620,6 +721,7 @@ impl Inner {
             }
             return;
         }
+        lock(&conn.acked).retain(|a| a.0 > id);
         let mut up_now = false;
         {
             let mut ps = lock(&self.paths);
@@ -647,6 +749,22 @@ impl Inner {
 
     fn on_ack(self: &Arc<Self>, body: &[u8]) {
         let mut freed = false;
+        // an answer that has been read is not asked for again; its memory is for the next one
+        {
+            let mut rc = lock(&self.replies);
+            if !rc.order.is_empty() {
+                let has = |c: &Cached| body.chunks_exact(16).any(|e| e[4] == 0 && e[..4] == c.conv.to_le_bytes() && e[8..16] == c.seq.to_le_bytes());
+                let ReplyCache { map, order, bytes } = &mut *rc;
+                order.retain(|k| match map.get(k) {
+                    Some(c) if has(c) => {
+                        *bytes -= c.body.len();
+                        map.remove(k);
+                        false
+                    }
+                    c => c.is_some(),
+                });
+            }
+        }
         {
             let mut s = lock(&self.send);
             for e in body.chunks_exact(16) {
@@ -708,6 +826,9 @@ impl Inner {
                         r.held.insert((conv, seq), inc);
                     }
                 } else {
+                    if matches!(ty, T_RUN | T_RUN_OK) && self.server == (ty == T_RUN) {
+                        self.window(ty == T_RUN);
+                    }
                     r.ordered.push_back(inc);
                     let mut next = seq + 1;
                     while let Some(h) = r.held.remove(&(conv, next)) {
@@ -720,7 +841,7 @@ impl Inner {
         }
         if dup_ack {
             self.ctr.duplicates.fetch_add(1, Relaxed);
-            let _ = lock(&self.acks).send(AckItem { conv, bulk, seq });
+            self.ack(AckItem { conv, bulk, seq });
             if let Some(c) = replay {
                 // a re-sent request that was already answered: send the stored answer again
                 self.ctr.reply_replays.fetch_add(1, Relaxed);
@@ -729,7 +850,7 @@ impl Inner {
         } else {
             self.ctr.msgs_received.fetch_add(1, Relaxed);
         }
-        self.recv_cv.notify_all();
+        self.wake_receivers();
         true
     }
 
@@ -742,12 +863,17 @@ impl Inner {
 
     // ---- path selection
 
+    /// Microseconds that a window and its answer would take on each path: a round trip of a small message says nothing about them (69 us on Thunderbolt,
+    /// 87 on 2.5 Gbit/s, where a window takes four times as long). Paths of which one has not been measured are ranked by the round trip alone.
+    fn window_times(ps: &[PathState]) -> Vec<Option<f64>> {
+        let up: Vec<bool> = ps.iter().map(|p| p.status == PathStatus::Up && p.conn.is_some()).collect();
+        let measured = ps.iter().zip(&up).all(|(p, up)| !up || p.goodput_mb_s.is_some());
+        let time = |p: &PathState| percentile(&p.rtts, 0.5).map(|r| r as f64 + p.goodput_mb_s.filter(|_| measured).map_or(0.0, |g| WINDOW_BYTES / g.max(1e-3)));
+        ps.iter().zip(up).map(|(p, up)| up.then(|| time(p).unwrap_or(f64::MAX))).collect()
+    }
+
     fn best_up(ps: &[PathState]) -> Option<usize> {
-        ps.iter()
-            .enumerate()
-            .filter(|(_, p)| p.status == PathStatus::Up && p.conn.is_some())
-            .min_by_key(|(_, p)| percentile(&p.rtts, 0.5).unwrap_or(u32::MAX / 2))
-            .map(|(i, _)| i)
+        Self::window_times(ps).into_iter().enumerate().filter_map(|(i, t)| Some((i, t?))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
     }
 
     /// keep the latency path if it is still up, else take the best up path
@@ -770,18 +896,10 @@ impl Inner {
             self.recompute_lat_path();
             return;
         }
-        let p50 = |p: &PathState| if p.rtts.len() >= 3 { percentile(&p.rtts, 0.5) } else { None };
-        let Some(cur_rtt) = p50(&ps[cur]) else { return };
-        let mut best: Option<(usize, u32)> = None;
-        for (i, p) in ps.iter().enumerate() {
-            if i != cur && p.status == PathStatus::Up {
-                if let Some(r) = p50(p) {
-                    if (r as f64) < cur_rtt as f64 * (1.0 - self.cfg.hysteresis) && best.map_or(true, |(_, br)| r < br) {
-                        best = Some((i, r));
-                    }
-                }
-            }
-        }
+        let times: Vec<Option<f64>> = Self::window_times(&ps).into_iter().zip(ps.iter()).map(|(t, p)| t.filter(|_| p.rtts.len() >= 3)).collect();
+        let Some(now) = times[cur] else { return };
+        let faster = |(i, t): (usize, Option<f64>)| t.filter(|&t| i != cur && t < now * (1.0 - self.cfg.hysteresis)).map(|t| (i, t));
+        let best = times.into_iter().enumerate().filter_map(faster).min_by(|a, b| a.1.total_cmp(&b.1));
         match best {
             Some((i, _)) => {
                 let n = self.lat_cnt.fetch_add(1, SeqCst) + 1;
@@ -984,10 +1102,10 @@ impl Inner {
 
     /// Mark a path dead (if `gen` is still its current connection) and re-send what it carried.
     fn path_down(self: &Arc<Self>, idx: usize, gen: u64, skip: Option<PKey>) {
-        {
+        let ended = {
             let mut ps = lock(&self.paths);
             let p = &mut ps[idx];
-            match &p.conn {
+            match p.conn.clone() {
                 Some(c) if c.gen == gen => {
                     c.kill();
                     p.tx_total += c.tx_bytes.load(Relaxed);
@@ -997,15 +1115,17 @@ impl Inner {
                     p.good_probes = 0;
                     p.drops += 1;
                     p.next_retry = Instant::now() + self.cfg.reconnect_interval;
+                    c
                 }
                 _ => return,
             }
-        }
+        };
         self.ctr.path_drops.fetch_add(1, Relaxed);
         self.recompute_lat_path();
         if self.closed.load(SeqCst) {
             return;
         }
+        self.ack_again(&ended);
         let keys: Vec<PKey> = {
             let mut s = lock(&self.send);
             s.pending
@@ -1029,7 +1149,7 @@ impl Inner {
 
     #[allow(clippy::too_many_arguments)]
     fn enqueue_body(self: &Arc<Self>, conv: u32, ty: u16, flags: u16, body: Vec<u8>, class: Class, reply_to: Option<(u32, u64)>, block: bool) -> Result<u64> {
-        if self.closed.load(SeqCst) {
+        if self.closed.load(SeqCst) || self.left() {
             return Err(LinkError::Closed);
         }
         if body.len() > self.cfg.max_msg {
@@ -1077,6 +1197,9 @@ impl Inner {
             }
         }
         self.ctr.msgs_sent.fetch_add(1, Relaxed);
+        if matches!(ty, T_RUN | T_RUN_OK) {
+            self.window(ty == T_RUN);
+        }
         self.transmit((conv, bulk, seq));
         Ok(seq)
     }
@@ -1120,8 +1243,12 @@ impl Inner {
                     self.send_ping(&c);
                 }
             }
-            self.lat_hysteresis();
-            if !self.server {
+            if self.server && self.led.load(SeqCst) {
+                self.recompute_lat_path();
+            } else {
+                self.lat_hysteresis();
+            }
+            if !self.server && !self.peer_bye.load(SeqCst) {
                 self.reconnect_down_paths();
             }
         }
@@ -1144,7 +1271,7 @@ impl Inner {
         };
         for (i, addr) in todo {
             let me = self.clone();
-            self.spawn("dslink-reconnect", move || match connect_one(&me.cfg, addr, me.session, i) {
+            self.spawn("dslink-reconnect", move || match connect_one(&me.cfg, addr, me.session, i, true) {
                 Ok((s, est)) => {
                     if me.closed.load(SeqCst) {
                         return;
@@ -1172,17 +1299,11 @@ impl Inner {
     }
 
     fn ack_loop(self: Arc<Self>, rx: Receiver<AckItem>) {
-        let mut body: Vec<u8> = Vec::with_capacity(16 * 8);
-        let push = |a: AckItem, body: &mut Vec<u8>| {
-            body.extend_from_slice(&a.conv.to_le_bytes());
-            body.push(a.bulk as u8);
-            body.extend_from_slice(&[0, 0, 0]);
-            body.extend_from_slice(&a.seq.to_le_bytes());
-        };
+        let mut items: Vec<AckItem> = Vec::new();
         loop {
-            if body.is_empty() {
+            if items.is_empty() {
                 match rx.recv_timeout(Duration::from_millis(200)) {
-                    Ok(a) => push(a, &mut body),
+                    Ok(a) => items.push(a),
                     Err(RecvTimeoutError::Timeout) => {
                         if self.closed.load(SeqCst) {
                             return;
@@ -1192,23 +1313,38 @@ impl Inner {
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             }
-            while body.len() < 16 * 256 {
+            while items.len() < 256 {
                 match rx.try_recv() {
-                    Ok(a) => push(a, &mut body),
+                    Ok(a) => items.push(a),
                     Err(_) => break,
                 }
             }
-            // acknowledgements are kept until some path took them (they are idempotent): a
+            // acknowledgements are kept until some path took them, and until that one's other end has read them (they are idempotent): a
             // dropped one would leave the peer's in-flight window occupied for good
             match self.any_conn() {
                 Some(conn) => {
+                    let mut body = Vec::with_capacity(16 * items.len());
+                    for a in &items {
+                        body.extend_from_slice(&a.conv.to_le_bytes());
+                        body.extend_from_slice(&[a.bulk as u8, 0, 0, 0]);
+                        body.extend_from_slice(&a.seq.to_le_bytes());
+                    }
+                    let n = items.len();
+                    lock(&conn.acked).push((u64::MAX, std::mem::take(&mut items)));
                     let h = Header { ty: T_ACK, flags: F_LAST, conv: 0, seq: 0, len: body.len() as u32, aux: 0 };
-                    if conn.write(&h, &body).is_ok() {
-                        body.clear();
+                    let written = conn.write(&h, &body).is_ok();
+                    if written {
+                        // pings that get their number from now on are sent behind it
+                        let next = HB_ID_BIT | self.hb_id.load(SeqCst);
+                        lock(&conn.acked).iter_mut().filter(|a| a.0 == u64::MAX).for_each(|a| a.0 = next);
                     } else {
                         trace("ack-write-err", conn.idx, &self.epoch);
                         self.path_down(conn.idx, conn.gen, None);
                     }
+                    if !written || conn.dead.load(SeqCst) {
+                        self.ack_again(&conn); // whoever ended it may have looked before they were there
+                    }
+                    self.acks_open.fetch_sub(n, SeqCst);
                 }
                 None => {
                     if self.closed.load(SeqCst) {
@@ -1226,7 +1362,7 @@ impl Inner {
         self.tick_cv.notify_all();
         self.resend_cv.notify_all();
         self.send_cv.notify_all();
-        self.recv_cv.notify_all();
+        self.wake_receivers();
         let conns: Vec<Arc<Conn>> = lock(&self.paths).iter().filter_map(|p| p.conn.clone()).collect();
         for c in conns {
             c.kill();
@@ -1234,10 +1370,10 @@ impl Inner {
     }
 }
 
-fn connect_one(cfg: &LinkConfig, addr: SocketAddr, session: u64, idx: usize) -> Result<(TcpStream, hs::Established)> {
+fn connect_one(cfg: &LinkConfig, addr: SocketAddr, session: u64, idx: usize, goes_on: bool) -> Result<(TcpStream, hs::Established)> {
     let mut s = TcpStream::connect_timeout(&addr, cfg.connect_timeout)?;
     let _ = s.set_nodelay(true);
-    let est = hs::client_handshake(&mut s, &cfg.key, cfg.identity, session, idx as u8, cfg.kind, cfg.hello_timeout)?;
+    let est = hs::client_handshake(&mut s, &cfg.key, cfg.identity, session, idx as u8, cfg.kind, goes_on, cfg.hello_timeout)?;
     Ok((s, est))
 }
 
@@ -1260,6 +1396,7 @@ fn new_inner(
         epoch: Instant::now(),
         paths: Mutex::new(paths),
         lat_path: AtomicUsize::new(NO_PATH),
+        led: AtomicBool::new(false),
         lat_cnt: AtomicU64::new(0),
         last_lat_us: AtomicU64::new(0),
         gen: AtomicU64::new(0),
@@ -1278,6 +1415,11 @@ fn new_inner(
         resend_cv: Condvar::new(),
         replay_q: Mutex::new(VecDeque::new()),
         acks: Mutex::new(atx),
+        acks_open: AtomicUsize::new(0),
+        open: AtomicUsize::new(0),
+        awake_until: AtomicU64::new(0),
+        arrived: AtomicU64::new(0),
+        warmed: AtomicU64::new(0),
         probes: Mutex::new(HashMap::new()),
         probe_id: AtomicU64::new(1),
         hb_id: AtomicU64::new(1),
@@ -1333,7 +1475,7 @@ impl Link {
                 sc.spawn(move || {
                     let mut last;
                     loop {
-                        match connect_one(&inner.cfg, p.addr, session, i) {
+                        match connect_one(&inner.cfg, p.addr, session, i, false) {
                             Ok(x) => {
                                 *lock(slot) = Some(Ok(x));
                                 return;
@@ -1440,6 +1582,9 @@ impl Link {
         if matches!(to.message, Message::Bulk(_)) {
             return self.inner.enqueue(to.conv, msg, None, true);
         }
+        if matches!((&to.message, msg), (Message::Run(_), Message::Control(_))) {
+            self.inner.window(false);
+        }
         self.inner.enqueue(to.conv, msg, Some((to.conv, to.seq)), true)
     }
 
@@ -1449,7 +1594,7 @@ impl Link {
 
     fn consumed(&self, m: &Incoming) {
         let bulk = matches!(m.message, Message::Bulk(_));
-        let _ = lock(&self.inner.acks).send(AckItem { conv: m.conv, bulk, seq: m.seq });
+        self.inner.ack(AckItem { conv: m.conv, bulk, seq: m.seq });
     }
 
     pub fn recv_timeout(&self, timeout: Duration) -> Result<Incoming> {
@@ -1468,6 +1613,17 @@ impl Link {
             if left.is_zero() {
                 return Err(LinkError::Timeout);
             }
+            let l = &self.inner;
+            if l.expects() {
+                let seen = l.arrived.load(SeqCst);
+                drop(r);
+                while l.arrived.load(Acquire) == seen && l.expects() && Instant::now() < end {
+                    l.tend();
+                    std::hint::spin_loop();
+                }
+                r = lock(&l.recv);
+                continue;
+            }
             r = self.inner.recv_cv.wait_timeout(r, left.min(Duration::from_millis(100))).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
@@ -1482,7 +1638,10 @@ impl Link {
     }
 
     pub fn try_recv(&self) -> Option<Incoming> {
-        let m = Self::pop(&mut lock(&self.inner.recv))?;
+        let Some(m) = Self::pop(&mut lock(&self.inner.recv)) else {
+            self.inner.tend();
+            return None;
+        };
         self.consumed(&m);
         Some(m)
     }
@@ -1494,8 +1653,8 @@ impl Link {
             if lock(&self.inner.send).pending.is_empty() {
                 return true;
             }
-            if Instant::now() >= end {
-                return false;
+            if Instant::now() >= end || self.inner.left() {
+                return lock(&self.inner.send).pending.is_empty();
             }
             thread::sleep(Duration::from_millis(1));
         }
@@ -1512,10 +1671,21 @@ impl Link {
             return true;
         }
         let drained = self.wait_idle(self.inner.cfg.close_timeout);
+        // the goodbye must not overtake the acknowledgement of the last message
+        let t0 = Instant::now();
+        while self.inner.acks_open.load(SeqCst) > 0 && !self.inner.left() && t0.elapsed() < Duration::from_millis(200) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        self.inner.closed.store(true, SeqCst);
         let conns: Vec<Arc<Conn>> = lock(&self.inner.paths).iter().filter_map(|p| p.conn.clone()).collect();
         for c in &conns {
             let h = Header { ty: T_BYE, flags: F_LAST, conv: 0, seq: 0, len: 0, aux: 0 };
             let _ = c.write(&h, &[]);
+        }
+        // A connection that is closed while something comes in is reset, and a goodbye that was not read yet is lost: the other side closes first
+        let t0 = Instant::now();
+        while conns.iter().any(|c| !c.dead.load(SeqCst)) && t0.elapsed() < Duration::from_millis(200) {
+            thread::sleep(Duration::from_millis(1));
         }
         self.inner.close_now();
         self.join_threads();
@@ -1662,10 +1832,39 @@ struct Accepted {
     est: hs::Established,
 }
 
+/// What a listener knows of a session.
+enum Session {
+    /// Its first connections wait for [`Listener::accept`].
+    Waiting,
+    /// Since when; it may have ended.
+    Link(Weak<Inner>, Instant),
+}
+
+impl Session {
+    fn link(&self) -> Option<Arc<Inner>> {
+        match self {
+            Session::Link(w, _) => w.upgrade().filter(|i| !i.closed.load(SeqCst)),
+            Session::Waiting => None,
+        }
+    }
+}
+
+/// Tell a client that its session has ended here.
+fn say_gone(mut s: TcpStream, mut tag: Tagger) {
+    let h = Header { ty: T_BYE, flags: F_LAST, conv: 0, seq: 0, len: 0, aux: 0 };
+    let _ = s.set_write_timeout(Some(Duration::from_millis(200)));
+    if write_frame(&mut s, &mut tag, &mut Vec::new(), &h, &[]).is_ok() {
+        // read what comes until the client closes: see Link::close
+        let (t0, mut b) = (Instant::now(), [0; 4096]);
+        let _ = s.set_read_timeout(Some(Duration::from_millis(100)));
+        while t0.elapsed() < Duration::from_millis(200) && matches!(std::io::Read::read(&mut s, &mut b), Ok(1..)) {}
+    }
+}
+
 struct ListenerShared {
     cfg: LinkConfig,
     stop: AtomicBool,
-    sessions: Mutex<HashMap<u64, Weak<Inner>>>,
+    sessions: Mutex<HashMap<u64, Session>>,
     /// Connections of new sessions, by kind.
     new_tx: Vec<Mutex<Sender<Accepted>>>,
     handshakes: AtomicUsize,
@@ -1732,18 +1931,22 @@ impl Listener {
             let left = end.saturating_duration_since(Instant::now());
             let a = lock(rx).recv_timeout(left).map_err(|_| LinkError::Timeout)?;
             let session = a.est.peer.session;
-            let existing = lock(&self.shared.sessions).get(&session).and_then(|w| w.upgrade());
-            if let Some(inner) = existing {
-                inner.attach_conn(a.idx, a.stream, a.est);
+            let mut all = lock(&self.shared.sessions);
+            if let Some(known @ Session::Link(..)) = all.get(&session) {
+                let link = known.link();
+                drop(all);
+                match link {
+                    Some(inner) => inner.attach_conn(a.idx, a.stream, a.est),
+                    None => say_gone(a.stream, a.est.tx),
+                }
                 continue;
             }
             let specs = self.shared.names.iter().map(|n| (n.clone(), None)).collect();
             let (inner, arx) = new_inner(cfg.clone(), true, session, specs, Some(self.shared.clone()));
-            {
-                let mut all = lock(&self.shared.sessions);
-                all.retain(|_, w| w.strong_count() > 0);
-                all.insert(session, Arc::downgrade(&inner));
-            }
+            // one that has ended is remembered for a while: a first connection of it may still be on its way
+            all.retain(|_, s| !matches!(s, Session::Link(w, t) if w.strong_count() == 0 && t.elapsed() > Duration::from_secs(60)));
+            all.insert(session, Session::Link(Arc::downgrade(&inner), Instant::now()));
+            drop(all);
             inner.attach_conn(a.idx, a.stream, a.est);
             start_service_threads(&inner, arx);
             // other paths of this session that were queued before the session existed
@@ -1813,17 +2016,26 @@ fn route(sh: &Arc<ListenerShared>, a: Accepted) {
     let session = a.est.peer.session;
     // check and queue under the sessions lock: `accept` registers a session under the same
     // lock and then drains the queue, so a path cannot slip between the two
-    let g = lock(&sh.sessions);
-    match g.get(&session).and_then(|w| w.upgrade()) {
-        Some(inner) if !inner.closed.load(SeqCst) => {
+    let mut g = lock(&sh.sessions);
+    match g.get(&session) {
+        Some(Session::Waiting) => {}
+        Some(known) => {
+            let link = known.link();
             drop(g);
-            inner.attach_conn(a.idx, a.stream, a.est)
+            return match link {
+                Some(inner) => inner.attach_conn(a.idx, a.stream, a.est),
+                None => say_gone(a.stream, a.est.tx),
+            };
         }
-        _ => {
-            let _ = lock(&sh.new_tx[a.est.peer.kind() as usize]).send(a);
+        None if a.est.peer.goes_on() => {
             drop(g);
+            return say_gone(a.stream, a.est.tx);
+        }
+        None => {
+            g.insert(session, Session::Waiting);
         }
     }
+    let _ = lock(&sh.new_tx[a.est.peer.kind() as usize]).send(a);
 }
 
 fn trace(tag: &str, idx: usize, epoch: &Instant) {

@@ -13,7 +13,8 @@
 //! - WRITE: the size (u64) and a name; the bytes come behind it, PIECE after PIECE.
 //!
 //! The answer is one too: DONE, or NO with the reason, or SIZE: so many bytes (u64) belong to it. These come in BULK messages: the number,
-//! where they belong (u64), and at most [`BLOCK`] bytes.
+//! where they belong (u64), and at most [`BLOCK`] bytes. Those of a list come while the worker looks through the folder, at least once a second
+//! if it finds something, and then its SIZE: with hundreds of gigabytes there it is long, and nobody has to guess for how long to wait.
 
 use crate::remote::{connected, link_config, wait, CONNECTIONS};
 use ds_link::{Identity, Link, LinkConfig, LinkError, Listener, Message, PathSpec};
@@ -23,6 +24,7 @@ use std::io::Read;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -48,6 +50,8 @@ const HEAD: usize = 5;
 const PLACE: usize = 12;
 /// No file is larger: a million tokens have 1 GB of rows, and a state has 3 MB.
 const MOST: u64 = 8 << 30;
+/// What there is of a list goes on its way at least so often.
+const EVERY: Duration = Duration::from_secs(1);
 
 /// The settings of these sessions, made from those of the engine's link.
 fn config(mut c: LinkConfig, under_way: usize) -> LinkConfig {
@@ -153,20 +157,50 @@ fn request(link: &Link, files: &Local, coming: &mut Option<Coming>, what: u8, nu
     let first = if matches!(what, WRITE | TOUCH) { take_u64(&mut rest).ok_or_else(|| no("a request that is too short"))? } else { 0 };
     let name = || std::str::from_utf8(rest).map_err(|_| no("a name that is not text"));
     match what {
-        LIST => {
-            let mut b = Vec::new();
+        LIST => std::thread::scope(|s| {
+            let (tx, rx) = sync_channel::<Vec<u8>>(CONNECTIONS);
+            let sent = s.spawn(move || {
+                let size = send(link, number, CONNECTIONS, move |b| {
+                    b.extend(rx.recv().unwrap_or_default());
+                    Ok(())
+                })?;
+                link.send(0, &message(SIZE, number, &[&size.to_le_bytes()])).map_err(|e| Fail::No(e.to_string()))
+            });
+            let (mut b, mut last) = (Vec::new(), Instant::now());
+            // false: nobody takes it any more
+            let mut go = |b: &mut Vec<u8>, now: bool| {
+                while b.len() >= BLOCK || (!b.is_empty() && (now || last.elapsed() > EVERY)) {
+                    let rest = b.split_off(b.len().min(BLOCK));
+                    if tx.send(std::mem::replace(b, rest)).is_err() {
+                        return false;
+                    }
+                    last = Instant::now();
+                }
+                true
+            };
             put(&mut b, files.place().as_bytes());
-            files.list(&mut |f| {
+            let listed = files.list(&mut |f| {
                 put(&mut b, f.name.as_bytes());
                 b.extend_from_slice(&f.bytes.to_le_bytes());
                 b.extend_from_slice(&f.time.to_le_bytes());
                 put(&mut b, f.start);
-            }).map_err(Fail::No)?;
-            send(link, number, &b[..], b.len() as u64).map(|()| false)
-        }
+                go(&mut b, false)
+            });
+            go(&mut b, true);
+            drop(tx);
+            let sent = sent.join().unwrap_or_else(|_| Err(no("a sending thread has ended")));
+            listed.map_err(Fail::No).and(sent).map(|_| false)
+        }),
         READ => {
-            let (f, size) = files.open(name()?)?;
-            send(link, number, f, size).map(|()| false)
+            let (mut f, size) = files.open(name()?)?;
+            link.send(0, &message(SIZE, number, &[&size.to_le_bytes()])).map_err(|e| Fail::No(e.to_string()))?;
+            let mut left = size;
+            send(link, number, CONNECTIONS.min(size.div_ceil(BLOCK as u64) as usize), |b| {
+                let n = left.min(BLOCK as u64);
+                left -= n;
+                b.resize(PLACE + n as usize, 0);
+                f.read_exact(&mut b[PLACE..]).map_err(|e| Fail::No(e.to_string()))
+            }).map(|_| false)
         }
         WRITE => {
             *coming = None; // the peer has given up the one before
@@ -193,32 +227,31 @@ fn request(link: &Link, files: &Local, coming: &mut Option<Coming>, what: u8, nu
     }
 }
 
-/// Send an answer of `size` bytes, several blocks at once, each over the connection that has least to do: one thread tags about 1 GB a second.
-fn send(link: &Link, number: u32, from: impl Read + Send, size: u64) -> Result<(), Fail> {
-    let no = |e: LinkError| Fail::No(e.to_string());
-    link.send(0, &message(SIZE, number, &[&size.to_le_bytes()])).map_err(no)?;
-    let from = Mutex::new((from, 0u64));
+/// Send the bytes of an answer, several blocks at once, each over the connection that has least to do: one alone does not fill the network. `next`
+/// puts the next [`BLOCK`] behind what it gets, or nothing at the end. Returns how many bytes there were.
+fn send(link: &Link, number: u32, threads: usize, next: impl FnMut(&mut Vec<u8>) -> Result<(), Fail> + Send) -> Result<u64, Fail> {
+    let from = Mutex::new((next, 0u64));
     let blocks = || loop {
-        let mut b = vec![0; PLACE + BLOCK];
+        let mut b = Vec::with_capacity(PLACE + BLOCK);
         {
             let mut g = lock(&from);
-            let (f, at) = &mut *g;
-            b.truncate(PLACE + (size - *at).min(BLOCK as u64) as usize);
-            if b.len() == PLACE {
-                return Ok(());
-            }
-            b[..4].copy_from_slice(&number.to_le_bytes());
-            b[4..PLACE].copy_from_slice(&at.to_le_bytes());
-            f.read_exact(&mut b[PLACE..]).map_err(|e| Fail::No(e.to_string()))?;
+            let (next, at) = &mut *g;
+            b.extend_from_slice(&number.to_le_bytes());
+            b.extend_from_slice(&at.to_le_bytes());
+            next(&mut b)?;
             *at += (b.len() - PLACE) as u64;
         }
-        link.send_bulk(0, b).map_err(no)?;
+        if b.len() == PLACE {
+            return Ok(());
+        }
+        link.send_bulk(0, b).map_err(|e| Fail::No(e.to_string()))?;
     };
-    let threads = CONNECTIONS.min(size.div_ceil(BLOCK as u64) as usize);
     std::thread::scope(|s| {
         let others: Vec<_> = (1..threads).map(|_| s.spawn(blocks)).collect();
         others.into_iter().fold(blocks(), |a, t| a.and(t.join().unwrap_or_else(|_| Err(Fail::No("a sending thread has ended".into())))))
-    })
+    })?;
+    let size = lock(&from).1;
+    Ok(size)
 }
 
 // ---------------------------------------------------------------- the main PC
@@ -228,7 +261,7 @@ fn send(link: &Link, number: u32, from: impl Read + Send, size: u64) -> Result<(
 struct Waits {
     /// For the next bytes of what a prompt waits for.
     read: Duration,
-    /// For the list of all files, whose heads are read first.
+    /// For more of the list of all files. As long as more comes it goes on.
     list: Duration,
     /// For room for the next bytes of a file, and for the answer when it has them all.
     write: Duration,
@@ -284,8 +317,8 @@ impl Far {
         Err(Fail::Away(why))
     }
 
-    /// Ask for something and wait for the answer: `data` is the file of a WRITE. A lost connection is made again, once.
-    fn ask(&self, way: &Mutex<Way>, what: u8, rest: &[&[u8]], data: &[&[u8]], wait_for: &dyn Fn() -> Duration) -> Result<Vec<u8>, Fail> {
+    /// Ask for something and wait for the answer: `data` is the file of a WRITE; `taken` as for [`answer`]. A lost connection is made again, once.
+    fn ask(&self, way: &Mutex<Way>, what: u8, rest: &[&[u8]], data: &[&[u8]], wait_for: &dyn Fn() -> Duration, taken: Taken) -> Result<Vec<u8>, Fail> {
         let mut w = lock(way);
         if !w.link.as_ref().is_some_and(connected) {
             w.link = None;
@@ -293,7 +326,7 @@ impl Far {
         }
         w.number = w.number.wrapping_add(1);
         let (link, number) = (w.link.as_ref().unwrap(), w.number);
-        let r = self.post(link, &message(what, number, rest)).and_then(|()| self.pieces(link, number, data)).and_then(|()| answer(link, number, wait_for));
+        let r = self.post(link, &message(what, number, rest)).and_then(|()| self.pieces(link, number, data)).and_then(|()| answer(link, number, wait_for, taken));
         // what still comes of it, or never comes, is no concern of the next request
         if matches!(r, Err(Fail::Away(_))) {
             w.link = None;
@@ -330,15 +363,18 @@ impl Far {
 
     /// The same for the thread that writes.
     fn tell(&self, what: u8, rest: &[&[u8]], data: &[&[u8]]) -> Result<(), Fail> {
-        self.ask(&self.writes, what, rest, data, &|| self.waits.write).map(|_| ())
+        self.ask(&self.writes, what, rest, data, &|| self.waits.write, &mut |_| true).map(|_| ())
     }
 }
 
-/// Wait for the answer to request `number`, and for all bytes that belong to it.
-fn answer(link: &Link, number: u32, wait_for: &dyn Fn() -> Duration) -> Result<Vec<u8>, Fail> {
+/// Gets the bytes of an answer as far as they are there, and may take some of them away at the front. False: that is enough of them.
+type Taken<'a> = &'a mut dyn FnMut(&mut Vec<u8>) -> bool;
+
+/// Wait for the answer to request `number`, and for all bytes that belong to it; returns those that were not taken.
+fn answer(link: &Link, number: u32, wait_for: &dyn Fn() -> Duration, taken: Taken) -> Result<Vec<u8>, Fail> {
     let bad = || Fail::Away("an answer that makes no sense".into());
-    // the bytes up to a place, blocks from behind it, and how many bytes came altogether
-    let (mut all, mut early, mut got, mut size) = (Vec::new(), BTreeMap::new(), 0, None);
+    // the bytes up to place `at`, blocks from behind it, and how many bytes came altogether
+    let (mut all, mut at, mut early, mut got, mut size) = (Vec::new(), 0, BTreeMap::new(), 0, None);
     loop {
         // (bytes that keep coming, but slowly, do not put the end off)
         let time = Some(wait_for()).filter(|t| !t.is_zero()).ok_or_else(|| Fail::Away("it takes too long".into()))?;
@@ -356,10 +392,10 @@ fn answer(link: &Link, number: u32, wait_for: &dyn Fn() -> Duration) -> Result<V
             },
             Message::Bulk(b) => {
                 let (head, _) = b.split_first_chunk::<PLACE>().ok_or_else(bad)?;
-                let (n, mut at) = head.split_at(4);
+                let (n, mut place) = head.split_at(4);
                 if n == number.to_le_bytes() {
                     got += (b.len() - PLACE) as u64;
-                    early.insert(take_u64(&mut at).ok_or_else(bad)?, b);
+                    early.insert(take_u64(&mut place).ok_or_else(bad)?, b);
                 }
             }
             _ => return Err(bad()),
@@ -368,10 +404,14 @@ fn answer(link: &Link, number: u32, wait_for: &dyn Fn() -> Duration) -> Result<V
         if got > size.unwrap_or(MOST) {
             return Err(bad());
         }
-        while let Some(b) = early.remove(&(all.len() as u64)) {
+        while let Some(b) = early.remove(&at) {
+            at += (b.len() - PLACE) as u64;
             all.extend_from_slice(&b[PLACE..]);
+            if !taken(&mut all) {
+                return Err(Fail::Away("enough of it".into()));
+            }
         }
-        if size == Some(all.len() as u64) {
+        if size == Some(at) {
             return Ok(all);
         }
     }
@@ -382,24 +422,43 @@ impl Files for Far {
         format!("{} at the worker ({})", self.folder.get().map_or("a folder", |f| f), self.at)
     }
 
-    fn list(&self, each: &mut dyn FnMut(Found)) -> Result<(), String> {
-        let e = |e: Fail| format!("the worker {}: {e}", self.at);
-        let all = self.ask(&self.reads, LIST, &[], &[], &|| self.waits.list).map_err(e)?;
-        let b = &mut &all[..];
-        let text = |b: &mut &[u8]| take(b).and_then(|v| String::from_utf8(v.to_vec()).ok());
-        let bad = || e(Fail::Away("a list that makes no sense".into()));
-        let _ = self.folder.set(text(b).ok_or_else(bad)?);
-        while !b.is_empty() {
-            let name = text(b).ok_or_else(bad)?;
-            let (bytes, time) = (take_u64(b).ok_or_else(bad)?, take_u64(b).ok_or_else(bad)?);
-            each(Found { name: &name, bytes, time, start: take(b).ok_or_else(bad)? });
+    fn list(&self, each: &mut dyn FnMut(Found) -> bool) -> Result<(), String> {
+        // the name of the folder comes first
+        let (mut first, mut more, mut sense) = (true, true, true);
+        let r = self.ask(&self.reads, LIST, &[], &[], &|| self.waits.list, &mut |all| {
+            let mut b = &all[..];
+            while more && sense {
+                let mut rest = b;
+                let Some(name) = take(&mut rest) else { break };
+                let name = std::str::from_utf8(name);
+                if first {
+                    first = false;
+                    sense = name.map(|f| _ = self.folder.set(f.into())).is_ok();
+                } else {
+                    let of = |b: &mut &[u8]| Some((take_u64(b)?, take_u64(b)?));
+                    let (Some((bytes, time)), Some(start)) = (of(&mut rest), take(&mut rest)) else { break };
+                    sense = name.is_ok();
+                    more = name.is_ok_and(|name| each(Found { name, bytes, time, start }));
+                }
+                b = rest;
+            }
+            let left = b.len();
+            all.drain(..all.len() - left);
+            more && sense
+        });
+        let e = |e: &str| Err(format!("the worker {}: {e}", self.at));
+        match r {
+            _ if !sense => e("a list that makes no sense"),
+            _ if !more => Ok(()),
+            Ok(rest) if first || !rest.is_empty() => e("a list that makes no sense"),
+            Ok(_) => Ok(()),
+            Err(why) => e(&why.to_string()),
         }
-        Ok(())
     }
 
     fn read(&self, name: &str, until: Instant) -> Result<Vec<u8>, Fail> {
         let t0 = Instant::now();
-        let r = self.ask(&self.reads, READ, &[name.as_bytes()], &[], &|| self.waits.read.min(until.saturating_duration_since(Instant::now())));
+        let r = self.ask(&self.reads, READ, &[name.as_bytes()], &[], &|| self.waits.read.min(until.saturating_duration_since(Instant::now())), &mut |_| true);
         if let Ok(b) = &r {
             crate::log(|| format!("{name}: {:.1} MB from the worker in {:.1} ms", b.len() as f64 / 1e6, t0.elapsed().as_secs_f64() * 1e3));
         }
@@ -443,7 +502,7 @@ mod tests {
     use ds_link::testutil::{loopback0, Proxy, TempDir};
     use ds_state::page::fake::{make_page, prefix_hashes, FakeCodec};
     use ds_state::{Keep, Key128, Unit};
-    use rules::{brought, files, folder, talk};
+    use rules::{brought, files, folder, talk, INDEX};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -517,7 +576,7 @@ mod tests {
     }
 
     fn halves(d: &Path) -> usize {
-        std::fs::read_dir(d).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().ends_with(".tmp")).count()
+        std::fs::read_dir(d).unwrap().filter(|f| f.as_ref().is_ok_and(|f| f.file_name() != INDEX && f.file_name().to_string_lossy().ends_with(".tmp"))).count()
     }
 
     fn until(what: &str, mut is: impl FnMut() -> bool) {
@@ -552,6 +611,11 @@ mod tests {
         the_size_and_the_age_are_kept
         what_was_used_last_stays
         forget_deletes_the_store_and_nothing_else
+        the_index_has_what_the_files_say
+        files_that_change_behind_its_back
+        a_folder_without_an_index
+        the_index_is_written_anew
+        two_starts_at_once
     }
 
     /// A peer that has the key and says what it likes.
@@ -569,7 +633,7 @@ mod tests {
         }
         fn ask(&mut self, what: u8, rest: &[&[u8]]) -> Result<Vec<u8>, Fail> {
             self.say(what, rest);
-            answer(&self.0, self.1, &|| Duration::from_secs(5))
+            answer(&self.0, self.1, &|| Duration::from_secs(5), &mut |_| true)
         }
     }
 
@@ -591,7 +655,7 @@ mod tests {
             v
         };
         let before = listed(&d);
-        assert_eq!(before.len(), 2);
+        assert_eq!(before.len(), 3); // the mark, the conversation and the index
         let up = ["..\\", outside.file_name().unwrap().to_str().unwrap()].concat();
         let long = "0".repeat(100_000);
         let mut raw = Raw::new(&w);
@@ -654,7 +718,7 @@ mod tests {
         drop(open(w.far()).unwrap());
         let mut raw = Raw::new(&w);
         let write = |raw: &mut Raw, n: u64| raw.say(WRITE, &[&n.to_le_bytes(), FIRST.as_bytes()]);
-        let hear = |raw: &Raw| answer(&raw.0, raw.1, &|| Duration::from_secs(5));
+        let hear = |raw: &Raw| answer(&raw.0, raw.1, &|| Duration::from_secs(5), &mut |_| true);
         for n in [0, MOST + 1, u64::MAX] {
             write(&mut raw, n);
             assert_eq!(hear(&raw), Err(Fail::No(format!("a file of {n} bytes"))));
@@ -757,6 +821,108 @@ mod tests {
         assert!(t0.elapsed() < Duration::from_secs(6), "{:?}", t0.elapsed());
     }
 
+    /// A long list is waited for as long as more of it comes, and no longer.
+    #[test]
+    fn a_list_that_takes_its_time() {
+        // a file every 100 ms, where 300 are waited for the next bytes; then the size, if it gets there
+        let slow = |files: u64, ends: bool| {
+            liar(move |l, k| {
+                let (mut b, mut at) = (Vec::new(), 0u64);
+                put(&mut b, b"folder");
+                for id in 1..=files {
+                    put(&mut b, format!("{id:016x}.conv").as_bytes());
+                    b.extend_from_slice(&[7; 16]);
+                    put(&mut b, b"DSKEEP01");
+                    // (cut anywhere)
+                    let (now, rest) = b.split_at(b.len() - id as usize % 40);
+                    assert!(l.send_bulk(0, [&k.to_le_bytes()[..], &at.to_le_bytes(), now].concat()).is_ok());
+                    (at, b) = (at + now.len() as u64, rest.to_vec());
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if ends {
+                    assert!(l.send_bulk(0, [&k.to_le_bytes()[..], &at.to_le_bytes(), &b].concat()).is_ok());
+                    assert!(l.send(0, &message(SIZE, k, &[&(at + b.len() as u64).to_le_bytes()])).is_ok());
+                }
+            })
+        };
+        let count = |f: &Far, most: usize| {
+            let (mut n, t0) = (0, Instant::now());
+            let r = f.list(&mut |f| {
+                n += 1;
+                assert!((f.name, f.bytes, f.start) == (&format!("{n:016x}.conv"), 0x0707_0707_0707_0707, b"DSKEEP01"));
+                n < most
+            });
+            (r, n, t0.elapsed())
+        };
+        let (f, _keys) = slow(12, true);
+        let (r, n, t) = count(&f, 100);
+        assert!(r == Ok(()) && n == 12 && t > Duration::from_millis(1100) && f.place().starts_with("folder at"), "{r:?} {n} {t:?}");
+        // whoever has enough of it does not wait for the rest
+        let (f, _keys) = slow(12, true);
+        let (r, n, t) = count(&f, 3);
+        assert!(r == Ok(()) && n == 3 && t < Duration::from_millis(900), "{r:?} {n} {t:?}");
+        let (f, _keys) = slow(5, false);
+        let (r, n, t) = count(&f, 100);
+        assert!(r.as_ref().is_err_and(|e| e.contains("no answer")) && n >= 4 && t < Duration::from_millis(1500), "{r:?} {n} {t:?}");
+    }
+
+    /// A worker that is started again while the server goes on has not looked through its folder: the index is right all the same.
+    #[test]
+    fn a_new_worker_goes_on_with_the_index() {
+        let d = folder("far-anew");
+        let mut w = Worker::start(Some(&d));
+        let mut k = open(w.far()).unwrap();
+        let all: Vec<_> = (1..=4).map(|s| talk(s, 300)).collect();
+        all[..3].iter().for_each(|u| rules::add(&mut k, u, 0));
+        k.sync();
+        w.end();
+        w.begin(Some(&d));
+        assert_eq!(brought(&mut k, &all[0]).0, 300);
+        rules::add(&mut k, &all[3], 0);
+        rules::add(&mut k, &[&all[1][..], &all[3][..]].concat(), 300);
+        k.sync();
+        rules::index_is_right(&d, "with a new worker");
+        drop(k);
+        drop(w);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// One that goes away while it gets a list, and the next one, which comes at once.
+    #[test]
+    fn a_start_that_ends_in_the_middle_of_the_list() {
+        let d = folder("far-list");
+        let w = Worker::start(Some(&d));
+        let mut k = open(w.far()).unwrap();
+        // 50 MB of heads: more than is under way at a time
+        let all: Vec<_> = (1..=50).map(|s| talk(s, 200_000)).collect();
+        all.iter().for_each(|a| add(&mut k, a, 0, 8));
+        drop(k);
+        for index in [true, false] {
+            if !index {
+                std::fs::remove_file(d.join(INDEX)).unwrap();
+            }
+            let p = Proxy::start(w.addr);
+            let (mut n, f) = (0, w.over(&p));
+            let r = f.list(&mut |f| {
+                n += f.name.ends_with(".conv") as usize;
+                if n == 5 {
+                    p.set_down(true);
+                }
+                true
+            });
+            assert!(r.is_err() && n < 50, "{r:?} {n}");
+            let t0 = Instant::now();
+            let (mut k, r) = Keep::open_in(Arc::new(w.far()), Key128(1, 2), 1 << 30, Arc::new(FakeCodec)).unwrap();
+            assert_eq!((r.files, r.damaged), (50, 0));
+            assert_eq!(brought(&mut k, &all[49]).0, 200_000);
+            println!("the next start after {:?}", t0.elapsed());
+            drop(k);
+            rules::index_is_right(&d, "after both");
+        }
+        drop(w);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// Of two networks the last one has the files that are written, and the first one those that a prompt waits for; if one is down, the other has both.
     #[test]
     fn two_networks() {
@@ -766,7 +932,7 @@ mod tests {
         let far = || Far::new(p.iter().map(|p| p.addr).collect(), w.key.clone(), ID);
         let sent = || [0, 1].map(|i| p[i].bytes_c2s());
         let f = far();
-        f.list(&mut |_| {}).unwrap();
+        f.list(&mut |_| true).unwrap();
         f.write("store.dsrs", &[b"a mark"]).unwrap();
         let file = vec![7; 3 << 20];
         let (soon, before) = (|| Instant::now() + WAITS.read, sent());
@@ -916,7 +1082,7 @@ mod tests {
         let w = Worker::start(Some(&d));
         let p = Proxy::start(w.addr);
         let f = w.over(&p);
-        f.list(&mut |_| {}).unwrap();
+        f.list(&mut |_| true).unwrap();
         f.write("store.dsrs", &[b"a mark"]).unwrap();
         f.write(FIRST, &[b"abc"]).unwrap();
         p.set_down(true);

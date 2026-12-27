@@ -632,7 +632,7 @@ fn faster_path_carries_latency_messages_and_bulk_goes_to_the_other_path() {
     wait_until("latency path moves to the faster path 1", Duration::from_secs(5), || env.client.latency_path() == Some(1));
     let before = env.client.path_info();
     let mut rng = Rng(4);
-    let blob: Vec<u8> = (0..2 << 20).map(|_| rng.next() as u8).collect();
+    let blob: Vec<u8> = (0..3 << 20).map(|_| rng.next() as u8).collect();
     let want = (blob.len(), bulk_sum(&blob));
     let t0 = Instant::now();
     let mut windows = 0;
@@ -668,8 +668,11 @@ fn bulk_stays_on_the_faster_path_when_the_other_one_is_much_slower() {
     let log = Arc::new(Mutex::new(WorkerLog::default()));
     let w = spawn_worker(env.server.clone(), log.clone());
     wait_until("latency path moves to the faster path 1", Duration::from_secs(5), || env.client.latency_path() == Some(1));
-    // the round trips from before the delay are still among those that rank the paths
-    wait_until("the delay shows", Duration::from_secs(10), || env.client.path_info()[0].rtt_p50 > Some(Duration::from_micros(2500)));
+    // the round trips from before the delay are still among those that rank the paths, and the first ones of all, which can take ms on both
+    wait_until("the delay shows", Duration::from_secs(10), || {
+        let rtt = env.client.path_info().iter().map(|p| p.rtt_p50.unwrap_or_default()).collect::<Vec<_>>();
+        rtt[0] > Duration::from_micros(2500) && rtt[1] < Duration::from_micros(1000)
+    });
     let before = env.client.path_info();
     let mut rng = Rng(5);
     env.client.send(2, &Message::Run(make_run(&mut rng, 0, 1, 1024, RowFmt::F32, false))).unwrap(); // the fast path is busy now
@@ -748,4 +751,38 @@ fn ten_thousand_round_trips_f32() {
 fn ten_thousand_round_trips_fp16() {
     let s = round_trips(RowFmt::F16, 10_000);
     assert!(s.p99 < Duration::from_millis(500), "p99 {:?}", s.p99);
+}
+
+#[test]
+fn the_way_is_kept_warm_only_while_windows_pass() {
+    let env = setup(&[false], |c| {
+        c.heartbeat = Duration::from_secs(20);
+        c.awake = Duration::from_millis(100);
+        c.warm = Duration::from_micros(500);
+    });
+    let sent = |l: &Link| l.path_info()[0].tx_bytes;
+    let w = spawn_worker(env.server.clone(), Arc::new(Mutex::new(WorkerLog::default())));
+    thread::sleep(Duration::from_millis(100));
+    let before = (sent(&env.client), sent(&env.server));
+    thread::sleep(Duration::from_millis(100));
+    let frame = (HDR + TAG) as u64;
+    // (a ping may pass)
+    let quiet = |a: (u64, u64), b: (u64, u64)| b.0 - a.0 < 10 * frame && b.1 - a.1 < 10 * frame;
+    assert!(quiet(before, (sent(&env.client), sent(&env.server))), "no window yet");
+    let mut rng = Rng(3);
+    // the first answer; the worker waits for the next window awake
+    for window in 0..2 {
+        env.client.send(1, &Message::Run(make_run(&mut rng, window, 1, 16, RowFmt::F32, false))).unwrap();
+        assert!(matches!(env.client.recv_timeout(Duration::from_secs(2)).unwrap().message, Message::RunOk(_)));
+    }
+    let a = (sent(&env.client), sent(&env.server));
+    thread::sleep(Duration::from_millis(50));
+    let b = (sent(&env.client), sent(&env.server));
+    assert!(b.0 - a.0 >= 10 * frame && b.1 - a.1 >= 10 * frame, "both ways: {a:?} {b:?}");
+    thread::sleep(Duration::from_millis(200));
+    let c = (sent(&env.client), sent(&env.server));
+    thread::sleep(Duration::from_millis(200));
+    assert!(quiet(c, (sent(&env.client), sent(&env.server))), "quiet again");
+    env.client.close();
+    w.join().unwrap();
 }

@@ -460,9 +460,26 @@ impl Report {
     }
 }
 
+/// The kernels a layer runs with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kernels {
+    /// The ones of layer.cu.
+    Simple,
+    /// Those of trunk.cu.
+    Fast,
+    /// And those of xs.cu for the experts ([`ds_cuda::stage::Sub::once`]).
+    Once,
+}
+
+impl From<bool> for Kernels {
+    fn from(fast: bool) -> Kernels {
+        if fast { Kernels::Fast } else { Kernels::Simple }
+    }
+}
+
 /// The steps that can be compared: only the simple kernels keep the FFN output apart and the roped q.
-fn steps_of(su: &Setup, fast: bool) -> Vec<&'static (&'static str, Buf, usize, bool)> {
-    STEPS.iter().filter(|s| (!s.3 || su.dump.engram) && !(fast && matches!(s.1, Buf::Moe | Buf::Q))).collect()
+fn steps_of(su: &Setup, k: Kernels) -> Vec<&'static (&'static str, Buf, usize, bool)> {
+    STEPS.iter().filter(|s| (!s.3 || su.dump.engram) && !(k != Kernels::Simple && matches!(s.1, Buf::Moe | Buf::Q))).collect()
 }
 
 /// The steps compared: (dump name, buffer, values per row, engram only).
@@ -485,15 +502,16 @@ const STEPS: &[(&str, Buf, usize, bool)] = &[
     ("h_out", Buf::HOut, HC * D, false),
 ];
 
-/// Run every dumped position (T = 1: one row per call; T = 2: pairs p, p+1) and compare. `fast`: with the kernels of trunk.cu.
-pub fn run_check(gguf: &Path, dump: &Path, layer: usize, t: usize, fast: bool) -> Result<Report, String> {
+/// Run every dumped position (T = 1: one row per call; T = 2: pairs p, p+1) and compare.
+pub fn run_check(gguf: &Path, dump: &Path, layer: usize, t: usize, k: impl Into<Kernels>) -> Result<Report, String> {
+    let k = k.into();
     if t < 1 || t > TMAX {
         return Err("T must be 1 or 2".into());
     }
     let mut su = setup(gguf, dump, layer)?;
-    comp::set_fast(&su, fast)?;
+    comp::set_fast(&su, k)?;
     let mut crep = comp::CompReport::default();
-    let kinds = steps_of(&su, fast);
+    let kinds = steps_of(&su, k);
     let mut steps: Vec<StepErr> = kinds.iter().map(|s| StepErr { name: s.0.into(), ..Default::default() }).collect();
     let mut pick_diffs = Vec::new();
     let mut min_margin = f32::INFINITY;
@@ -571,9 +589,9 @@ pub struct Timing {
 }
 
 /// Time of the whole layer as one CUDA graph at the last position(s) of the dump: `runs` runs of `repeats` replays.
-pub fn time_layer(gguf: &Path, dump: &Path, layer: usize, t: usize, repeats: usize, runs: usize, fast: bool) -> Result<Timing, String> {
+pub fn time_layer(gguf: &Path, dump: &Path, layer: usize, t: usize, repeats: usize, runs: usize, k: impl Into<Kernels>) -> Result<Timing, String> {
     let mut su = setup(gguf, dump, layer)?;
-    comp::set_fast(&su, fast)?;
+    comp::set_fast(&su, k.into())?;
     let p0 = su.dump.positions - t;
     su.fill_win_ref(p0)?;
     let picks = su.run(p0, t)?;
@@ -592,11 +610,11 @@ pub fn time_layer(gguf: &Path, dump: &Path, layer: usize, t: usize, repeats: usi
 /// buffers, the picks and the KV rows written must be bit-identical to the first run. Then the whole layer is replayed 200
 /// times as one CUDA graph at the last position and its output must be bit-identical to the eager run. Returns
 /// (calls, buffers that differed from the first run, graph output differs).
-pub fn run_repeat(gguf: &Path, dump: &Path, layer: usize, t: usize, reps: usize, fast: bool) -> Result<(usize, usize, bool), String> {
-    let mut su = setup(gguf, dump, layer)?;
-    comp::set_fast(&su, fast)?;
+pub fn run_repeat(gguf: &Path, dump: &Path, layer: usize, t: usize, reps: usize, k: impl Into<Kernels>) -> Result<(usize, usize, bool), String> {
+    let (mut su, k) = (setup(gguf, dump, layer)?, k.into());
+    comp::set_fast(&su, k)?;
     let np = su.dump.positions;
-    let steps = steps_of(&su, fast);
+    let steps = steps_of(&su, k);
     let snapshot = |su: &Setup, p0: usize| -> Result<Vec<Vec<u8>>, String> {
         let mut out: Vec<Vec<u8>> = Vec::new();
         for st in &steps {

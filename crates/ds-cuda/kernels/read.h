@@ -119,6 +119,8 @@ int32_t dsra_rows_out(const float* h, uint16_t* to, float* scale, int64_t rows, 
 int32_t dsra_rows_in(const uint16_t* from, const float* scale, float* h, int64_t rows, void* stream);
 // What the drafter reads of the streams entering a block: their mean, rows x 5120 (summed in f64, as ds-ref).
 int32_t dsra_tap(const float* h, float* out, int64_t rows, void* stream);
+// The trunk's output rows, before the final norm: the streams behind the last block, mixed with its pre vectors, as k_mix_out of stage.cu.
+int32_t dsra_mix(const float* h, const float* pre, float* out, int64_t rows, void* stream);
 
 // c[t * ldc + r] = sum_k x[t * ldx + k] w[r * k_ + k], fp32, any rows / t; the product kernel of this file (tests, timing).
 int32_t dsra_gemm(const float* w, int32_t rows, int32_t k, const float* x, int64_t ldx, int32_t t, float* c, int64_t ldc, void* stream);

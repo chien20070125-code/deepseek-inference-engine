@@ -8,16 +8,20 @@
 static __device__ __forceinline__ void let_next_start() { asm volatile("griddepcontrol.launch_dependents;" ::: "memory"); }
 static __device__ __forceinline__ void after_previous() { asm volatile("griddepcontrol.wait;" ::: "memory"); }
 
+// smem: bytes of shared memory that only the launch gives; early: off = an ordinary launch.
 template <class... P, class... A>
-static cudaError_t pdl_launch(void (*k)(P...), dim3 grid, int threads, void* stream, A... args) {
+static cudaError_t pdl_launch_with(size_t smem, bool early, void (*k)(P...), dim3 grid, int threads, void* stream, A... args) {
     cudaLaunchConfig_t c = {};
+    c.dynamicSmemBytes = smem;
     c.gridDim = grid;
     c.blockDim = dim3(threads);
     c.stream = (cudaStream_t) stream;
     cudaLaunchAttribute at[1];
     at[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;
-    at[0].val.programmaticStreamSerializationAllowed = 1;
+    at[0].val.programmaticStreamSerializationAllowed = early;
     c.attrs = at;
     c.numAttrs = 1;
     return cudaLaunchKernelEx(&c, k, ((P) args)...);
 }
+template <class... P, class... A>
+static cudaError_t pdl_launch(void (*k)(P...), dim3 grid, int threads, void* stream, A... args) { return pdl_launch_with(0, true, k, grid, threads, stream, args...); }

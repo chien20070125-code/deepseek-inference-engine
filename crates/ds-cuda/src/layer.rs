@@ -121,7 +121,7 @@ struct DslFast {
     on: i32,
     left_nch: i32,
     /// For the layers of a stage, which stage.cu fills in.
-    chain: [usize; 8],
+    chain: [usize; 9],
 }
 
 extern "C" {
@@ -293,7 +293,8 @@ pub struct LayerGpu {
     _bufs: Vec<DevBuf>,
     tensors: Vec<(String, DevTensor)>,
     comp: Option<crate::comp::CompGpu>, // compressor / indexer (keeps its buffers alive while the workspace points to them)
-    experts: HashMap<usize, [DevBuf; 3]>,
+    /// Gate, up and down one behind the other, and where the last two begin.
+    experts: HashMap<usize, (DevBuf, [usize; 2])>,
     /// Bytes of dense weights uploaded.
     pub dense_bytes: usize,
 }
@@ -447,9 +448,10 @@ impl LayerGpu {
     }
 
     /// Run the small steps with the fast kernels of trunk.cu instead of the simple ones of layer.cu, which those are checked against (the
-    /// default). A stage decides it for its layers.
-    pub fn set_fast(&self, on: bool) -> Result<(), String> {
-        check(unsafe { dsl_ws_fast(self.ws, &DslFast { on: on as i32, left_nch: 0, chain: [0; 8] }) }).map_err(|e| e.to_string())
+    /// default). `once`: and the experts as with [`crate::stage::Sub::once`]. A stage decides it for its layers.
+    pub fn set_fast(&self, on: bool, once: bool) -> Result<(), String> {
+        let on = if once { 3 } else { on as i32 };
+        check(unsafe { dsl_ws_fast(self.ws, &DslFast { on, left_nch: 0, chain: [0; 9] }) }).map_err(|e| e.to_string())
     }
 
     pub fn has_engram(&self) -> bool {
@@ -557,9 +559,9 @@ impl LayerGpu {
         if self.experts.contains_key(&e) {
             return Ok(());
         }
-        let [g, u, d] = get(e)?;
-        let up = |v: &Vec<u8>| DevBuf::from_slice(v).map_err(|e| e.to_string());
-        self.experts.insert(e, [up(&g)?, up(&u)?, up(&d)?]);
+        let m = get(e)?;
+        let b = DevBuf::from_slice(&m.concat()).map_err(|e| e.to_string())?;
+        self.experts.insert(e, (b, [m[0].len(), m[0].len() + m[1].len()]));
         Ok(())
     }
 
@@ -576,10 +578,10 @@ impl LayerGpu {
         let mut ex = DslExperts { gate: [[std::ptr::null(); 6]; TMAX], up: [[std::ptr::null(); 6]; TMAX], down: [[std::ptr::null(); 6]; TMAX] };
         for (r, pk) in picks.iter().enumerate() {
             for (i, &e) in pk.iter().enumerate() {
-                let b = self.experts.get(&e).ok_or_else(|| format!("expert {e} not resident"))?;
-                ex.gate[r][i] = b[0].ptr();
-                ex.up[r][i] = b[1].ptr();
-                ex.down[r][i] = b[2].ptr();
+                let (b, at) = self.experts.get(&e).ok_or_else(|| format!("expert {e} not resident"))?;
+                ex.gate[r][i] = b.ptr();
+                ex.up[r][i] = b.at(at[0]);
+                ex.down[r][i] = b.at(at[1]);
             }
         }
         Ok(ex)

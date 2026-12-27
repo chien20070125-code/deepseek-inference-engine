@@ -124,6 +124,7 @@ mod tests {
 pub mod xa; // expert kernels, direct decode, GGUF bytes in place
 pub mod xb; // expert kernels, partial-sum tables, GGUF bytes in place
 pub mod xc; // expert kernels on a re-laid-out (lossless) copy of the weights
+pub mod xs; // the experts of a window, each read once (kernels/xs.cu)
 pub mod chain; // the small kernels of a decode window (attention, indexer, router, ...)
 pub mod dram; // D4: page-locked arena, CPU readers and uploads together
 pub mod layer; // one real trunk layer on the GPU (kernels/layer.cu)
@@ -138,4 +139,5 @@ pub mod read; // bulk reader, dense half: a block without its routed experts for
 pub mod read_moe; // bulk reader, expert half: the routed experts of a layer over many rows (kernels/read_moe.cu)
 pub mod stage; // a stage of the trunk as one CUDA graph (kernels/stage.cu)
 pub mod short; // the output head in 2 bits beside the exact one (kernels/short.cu)
+pub mod likely; // the exact one for many rows at a time (kernels/likely.cu)
 pub mod comp; // compressor and indexer of that layer (kernels/comp.cu)

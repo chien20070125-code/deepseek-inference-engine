@@ -70,7 +70,7 @@ typedef struct DsdHost {
         float stop;        // no draft from the first row on whose confidence is below this
         uint32_t seq;
         float temp;        // 0: every draft is the best token; else it is drawn from the DSD_TOP best ones at this temperature
-        double u[DSD_ROWS];  // with these numbers of [0, 1), one for each draft
+        double u[DSD_ROWS];  // with these numbers of [0, 1), one for each draft; 1 + a token: that token, whatever the row says
         float emb[DSD_DIM];  // embedding row of y
     } draft;
     struct {

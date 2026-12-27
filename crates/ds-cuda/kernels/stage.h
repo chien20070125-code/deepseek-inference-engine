@@ -173,15 +173,15 @@ int32_t dss_host(void* st, DssHost** out, uint64_t* bytes);
 // The whole expert table (layers x 384 blob addresses, NULL = not in VRAM), copied before the call returns. No graph may run.
 int32_t dss_set_table(void* st, const void* const* bases);
 // Capture the graph for windows of t rows whose positions are below `cap` (rounded up to a power of two >= DSS_MIN_CAP), if it is
-// not there yet. *ms = time spent.
-int32_t dss_prepare(void* st, int32_t t, int32_t cap, double* ms);
+// not there yet. *ms = time spent. once: the routed experts are read once each (DSL_ONCE of layer.h), if the stage can do it: with the fast kernels, blobs aligned to 16 bytes.
+int32_t dss_prepare(void* st, int32_t t, int32_t cap, int32_t once, double* ms);
 // Launch the window described in DssHost.in. The host then answers requests and waits for out.seq.
-int32_t dss_launch(void* st, int32_t t, int32_t cap);
+int32_t dss_launch(void* st, int32_t t, int32_t cap, int32_t once);
 int32_t dss_sync(void* st);            // wait for the graph through the driver (errors)
 int32_t dss_n_graphs(void* st);
 // GPU time of `repeats` launches back to back of the window in DssHost.in (no misses: the host does not answer), ms per window.
 // other: the stage on the other card of a pair (`devices`: of the two), which runs along; the time is then the slower one's.
-int32_t dss_time(void* st, void* other, const int32_t* devices, int32_t t, int32_t cap, int32_t repeats, double* out_ms);
+int32_t dss_time(void* st, void* other, const int32_t* devices, int32_t t, int32_t cap, int32_t once, int32_t repeats, double* out_ms);
 
 // Copies between host memory and VRAM on a stream of its own, with a page-locked buffer of `bytes`.
 int32_t dss_mover_create(uint64_t bytes, void** out);
@@ -205,6 +205,9 @@ typedef struct DslPartB {
     const void *gu_jobs, *down_jobs;       // DscGemvJob arrays (direct formats): 12 T, 6 T
     const float* y_host;                   // partial sums the host computed
     const uint32_t* n_miss;                // device: [t] how many experts of this layer the host computes for a row
+    const void* const* blob;               // with DSL_ONCE, in place of the four arrays: XsArgs of xs.h
+    uint32_t up_off, down_off;
+    const uint32_t* here;                  // device: [t] bit k: expert k of the row is in VRAM, so it has results. NULL = all
 } DslPartB;
 // The stage calls this for the job writer: where part B puts its values.
 typedef struct DslPartBufs {

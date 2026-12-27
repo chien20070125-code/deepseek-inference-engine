@@ -2,6 +2,7 @@
 //!
 //! std only (no external crates).
 
+pub mod gmac;
 pub mod hs;
 pub mod link;
 pub mod msg;

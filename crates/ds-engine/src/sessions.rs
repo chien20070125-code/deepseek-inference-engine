@@ -743,7 +743,7 @@ mod tests {
         };
         let plain = id(&["a 1 2"], &|_| {});
         assert_eq!(plain, id(&["a 1 2"], &|o| (o.expert_bytes, o.max_pos, o.seats) = (1, 2, 3)));
-        assert_eq!(plain, id(&["a 1 2"], &|o| (o.sub.rho, o.sub.skip, o.sub.read, o.sub.bytes, o.read_block, o.read_from) = (0.5, 0.01, 0.1, true, 100, 7)));
+        assert_eq!(plain, id(&["a 1 2"], &|o| (o.sub.rho, o.sub.skip, o.sub.read, o.sub.bytes, o.sub.once, o.read_block, o.read_from) = (0.5, 0.01, 0.1, true, true, 100, 7)));
         let changes: [&dyn Fn(&mut EngineOpts); 2] = [&|o| o.draft = true, &|o| o.devices = vec![0, 1]];
         let mut all: Vec<Key128> = changes.iter().map(|c| id(&["a 1 2"], *c)).collect();
         all.extend([plain, id(&["a 1 3"], &|_| {})]);

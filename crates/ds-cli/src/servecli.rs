@@ -18,7 +18,7 @@ const USAGE: &str = "dsrs serve --listen 127.0.0.1:PORT [--seats 2] [--model-nam
   --keep-dir  keep conversations in this folder too, so that they are there after a restart; their TEXT then lies on the disk.
               dsrs forget FOLDER deletes them. With the word `worker`: in the folder of dsrs worker --keep-dir FOLDER, on that PC's disk
               (dsrs forget is then run there)
-  --keep-disk-gb  most of the disk for them; the ones used the longest ago go first
+  --keep-disk-gb  most of the disk for them; the ones used the longest ago go first. What this PC knows of them takes 1.6 MB of its memory a GB
   --pictures  take pictures too (mmproj*.gguf of the model directory): 1 GB of host memory, and 1.4 GB of VRAM free while one is encoded
   --picture-cache  MB of decoded pictures kept, so that one sent again is not decoded again; 0 = none";
 
@@ -155,8 +155,13 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             m.warm_up(&warm)?;
             eprintln!("warm after {:.1} s more", t.elapsed().as_secs_f64());
             if let Some((dir, id)) = &keep {
-                // the server is of use without them
-                match m.keep_on_disk((!far).then_some(dir), *id, (keep_disk_gb * 1e9) as u64) {
+                // the server is of use without them, but then it is without them until its next start: a connection that has failed gets a second chance
+                let mut keep = || m.keep_on_disk((!far).then_some(dir), *id, (keep_disk_gb * 1e9) as u64);
+                match keep().or_else(|e| {
+                    eprintln!("conversations on the disk: {e}; once more");
+                    std::thread::sleep(Duration::from_secs(1));
+                    keep()
+                }) {
                     Ok(found) => eprintln!("{found}"),
                     Err(e) => eprintln!("warning: conversations are not kept on the disk: {e}"),
                 }

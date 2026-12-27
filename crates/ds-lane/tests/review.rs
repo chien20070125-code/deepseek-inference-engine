@@ -118,7 +118,7 @@ fn odd_rows_stay_in_their_row() {
     let clean = r.values(3 * DIM, 1.0);
     let picks = [Pick::new(ex.view(), &[1.0, 0.5, 0.25])];
     for isa in isas() {
-        for arith in [Arith::Exact, Arith::Q8] {
+        for arith in [Arith::Exact, Arith::Q8, Arith::Fine] {
             let mut l = lane(2, isa, DIM, FF, 10.0);
             let mut base = vec![0.0; 3 * DIM];
             l.run(&clean, &picks, arith, &mut base).unwrap();
@@ -294,7 +294,7 @@ mod guard {
             let x = r.values(8 * DIM, 1.0);
             for isa in isas() {
                 let mut l = lane(2, isa, DIM, FF, 10.0);
-                for arith in [Arith::Exact, Arith::Q8] {
+                for arith in [Arith::Exact, Arith::Q8, Arith::Fine] {
                     for rows in 1..=8 {
                         let x = &x[..rows * DIM];
                         let mut want = vec![0.0; x.len()];
@@ -321,7 +321,7 @@ mod guard {
             for slack in [0, 1] {
                 let g = guarded(&o, false, slack);
                 for isa in [Isa::Avx2.min(Isa::detect()), Isa::detect()] {
-                    for arith in [Arith::Exact, Arith::Q8] {
+                    for arith in [Arith::Exact, Arith::Q8, Arith::Fine] {
                         for rows in [1, 4] {
                             let mut out = vec![0.0; rows * dim];
                             lane(8, isa, dim, ff, 10.0).run(&x[..rows * dim], &[Pick::new(view(&g, &o), &[1.0; 8][..rows])], arith, &mut out).unwrap();
@@ -347,7 +347,7 @@ mod guard {
             let picks: Vec<Pick> = g.iter().map(|g| Pick::new(view(g, &o), &[0.5; 8][..rows])).collect();
             {
                 // SAFETY: the bytes stay until the ticket is gone, which is at the end of this block.
-                let mut t = unsafe { l.start(&x[..rows * dim], &picks, Arith::Exact).unwrap() };
+                let mut t = unsafe { l.start(&x[..rows * dim], &picks, [Arith::Exact, Arith::Fine][i % 2]).unwrap() };
                 (0..(r.next() % 4000)).for_each(|_| std::hint::spin_loop());
                 if i % 3 == 0 {
                     t.wait();

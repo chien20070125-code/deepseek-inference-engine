@@ -323,7 +323,8 @@ fn layers_repeat_with_a_small_cache() {
                     if err > worst.0 {
                         worst = (err, a.layer, a.p0 + r);
                     }
-                    if !(err < 1e-4) || a.picks[r] != b.picks[r] {
+                    // (the CPUs take a row in 16 bits, which alone is worth up to 1.0e-4 of an expert's output)
+                    if !(err < 3e-4) || a.picks[r] != b.picks[r] {
                         let far = x.iter().zip(y).enumerate().filter(|(_, (x, y))| (*x - *y).abs() > 1e-3 * y.abs().max(1e-3)).map(|(i, _)| i).collect::<Vec<_>>();
                         bad.push(format!("{at}, layer {}, position {}: error {err:.2e}, picks {:?} for {:?}, {} values off, {:?} to {:?}", a.layer, a.p0 + r, a.picks[r], b.picks[r], far.len(), far.first(), far.last()));
                     }

@@ -173,13 +173,14 @@ impl Sparse {
 }
 
 /// The kernels of trunk.cu and of the fast step instead of the simple ones, for the layer and the source layers before it.
-pub fn set_fast(s: &Setup, on: bool) -> Result<(), String> {
-    s.gpu.set_fast(on)?;
+pub fn set_fast(s: &Setup, k: super::Kernels) -> Result<(), String> {
+    let on = k != super::Kernels::Simple;
+    s.gpu.set_fast(on, k == super::Kernels::Once)?;
     match &s.comp {
         None => Ok(()),
         Some(c) => {
             c.fast.set(on);
-            c.helpers.iter().try_for_each(|h| set_fast(h, on))
+            c.helpers.iter().try_for_each(|h| set_fast(h, k))
         }
     }
 }

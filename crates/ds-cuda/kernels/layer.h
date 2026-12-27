@@ -130,7 +130,7 @@ typedef struct DslSide {
     DslLater later;
 } DslSide;
 typedef struct DslFast {
-    int32_t on;
+    int32_t on;              // DSL_ONCE in it: the routed experts are read once for all rows that want them (xs.h), not by a kernel for every row
     int32_t left_nch;        // > 0: dsl_part_b_finish was not called for the layer before (this many partial products per expert): part A
     const float* y_host;     // here adds its results to the streams in DSL_MID, which gives h_in. These two: DslPartB of that layer
     const uint32_t* n_miss;
@@ -141,7 +141,9 @@ typedef struct DslFast {
     const struct TrkSwap* swap;  // two cards share the layers: the records of this layer's attention output, of its FFN output, and of the
                                  // FFN output of the layer before (left_nch), read when they are launched. NULL = one card
     DslSide* side;           // of all layers of the chain; NULL = everything on one stream
+    const uint32_t* here;    // DslPartB of the layer before, like y_host
 } DslFast;
+#define DSL_ONCE 2
 int32_t dsl_ws_fast(void* ws, const DslFast* f);
 // Device memory with the shortcuts and with the 384 addresses of the layer's experts (NULL = not in VRAM). NULL detaches both.
 int32_t dsl_ws_sub(void* ws, const DslSub* sub, const void* const* table);

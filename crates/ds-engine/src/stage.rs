@@ -13,11 +13,12 @@
 use crate::experts::{CacheStats, Experts, Locked};
 use crate::read::{Job, ReadTimes, Reader};
 use crate::help::Helper;
+use crate::rows::Taken;
 use crate::PictureRows;
 use ds_cuda::comp::{CandRole, CompCfg, CompGpu, CompWork, KvSource, Selection};
 use ds_cuda::layer::{Buf, LayerCfg, LayerGpu, Row, Share, Tensor, WsOpts, ENG_ROW_SLOT};
 use ds_cuda::stage::{set_device, EngramRows, Feed, Mark, Miss, PairEnd, Picked, RowsTo, Serve, SideSpec, StageGpu, Sub, WindowOut, WindowTime, KE, TAPS};
-use ds_lane::{Lane, LaneConfig};
+use ds_lane::{Isa, Lane, LaneConfig};
 use crate::dense::{Dense, Maker};
 use ds_ref::Model;
 use ds_store::{RowReader, RowSink, RowTicket};
@@ -136,7 +137,9 @@ pub(crate) fn cpu_lane(threads: usize, clamp: f32) -> Result<Arc<Mutex<Lane>>, S
         }
         n => (n, Vec::new()),
     };
-    let lane = Lane::new(LaneConfig { threads, cores, spin_us: 5000, clamp, ..Default::default() }).map_err(|e| e.to_string())?;
+    // DSRS_CPU_F32=1: the experts of a window with rows in f32 as before, not in 16 bits
+    let isa = if std::env::var_os("DSRS_CPU_F32").is_some() { Isa::detect().min(Isa::Avx2) } else { Isa::detect() };
+    let lane = Lane::new(LaneConfig { threads, cores, spin_us: 30_000, clamp, isa, ..Default::default() }).map_err(|e| e.to_string())?;
     Ok(Arc::new(Mutex::new(lane)))
 }
 
@@ -255,9 +258,17 @@ struct Serving<'a> {
     due: Option<Due>,
     failed: &'a mut Option<String>,
     start: Instant,
+    sub: Sub,
 }
 
 impl Serving<'_> {
+    /// Tell the CPU's threads what they will probably compute soon, unless a read has them now.
+    fn tell(&mut self) {
+        if let Ok(mut lane) = self.lane.try_lock() {
+            self.experts.tell(&mut lane);
+        }
+    }
+
     /// It comes before anything that this window does with the experts.
     fn count(&mut self) {
         if std::mem::take(&mut self.late) {
@@ -276,11 +287,18 @@ impl Serving<'_> {
 impl Serve for Serving<'_> {
     fn picked(&mut self, p: &Picked) -> Result<(), String> {
         self.count();
-        self.experts.picked(p) // only in a stage of one graph
+        self.experts.picked(p, self.sub)?; // only in a stage of one graph
+        if p.misses == 0 {
+            self.tell();
+        }
+        Ok(())
     }
     fn compute(&mut self, m: Miss, y: &mut [f32]) -> Result<(), String> {
         self.count();
         self.experts.serve(&mut self.lane.lock().unwrap_or_else(PoisonError::into_inner), self.l0, &m, y)
+    }
+    fn answered(&mut self) {
+        self.tell();
     }
     fn idle(&mut self) {
         (self.idle)();
@@ -354,6 +372,9 @@ pub struct Stage {
     pub trace: Option<Vec<LayerTrace>>,
     /// While a long text is read: makes dense matrices from what the layers see.
     pub(crate) maker: Option<Arc<Maker>>,
+    /// First positions of the texts of the next read, if it is several, each for itself (whole.rs). In the stage that ends the trunk, `left` has what all of their rows left.
+    pub(crate) texts: Vec<usize>,
+    pub(crate) left: Option<Arc<Taken>>,
     pub inputs: Option<InputHook>,
     follows: bool,
     /// Of the last window, until [`Stage::rest`].
@@ -471,7 +492,7 @@ impl Stage {
         };
         let seats = (0..o.seats).map(|_| Seat::default()).collect();
         let late = std::env::var_os("DSRS_LATE").is_some() && experts.has_feeds();
-        let mut s = Stage { host, layers, cards, per_group, experts, lane, helper: None, engram, seats, max_pos: o.max_pos, leave_vram: o.leave_vram, pictures: Vec::new(), job: None, sums: None, read_times: ReadTimes::default(), sub: Sub::default(), times: StageTimes::default(), dense_bytes, trace: None, maker: None, inputs: None, follows, due: None, late, failed: None };
+        let mut s = Stage { host, layers, cards, per_group, experts, lane, helper: None, engram, seats, max_pos: o.max_pos, leave_vram: o.leave_vram, pictures: Vec::new(), job: None, sums: None, read_times: ReadTimes::default(), sub: Sub::default(), times: StageTimes::default(), dense_bytes, trace: None, maker: None, texts: Vec::new(), left: None, inputs: None, follows, due: None, late, failed: None };
         s.set_table()?;
         Ok(s)
     }
@@ -721,7 +742,7 @@ impl Stage {
             let at = self.layers.start + l0;
             let mut eng = WindowRows { host: &self.host, reader: self.engram.as_deref(), seats: &self.seats, runs, layers: engram_layers(&self.host, at..at + self.per_group), started: Vec::new() };
             let (late, due) = (std::mem::take(&mut late), due.take());
-            let mut serve = Serving { experts: &mut self.experts, lane: &self.lane, l0, idle: &mut *idle, late, due, failed: &mut self.failed, start: t0 };
+            let mut serve = Serving { experts: &mut self.experts, lane: &self.lane, l0, idle: &mut *idle, late, due, failed: &mut self.failed, start: t0, sub: self.sub };
             let out = match &mut self.cards[..] {
                 [a, b] => a.groups[g].run_pair(&mut b.groups[g], rows, h, pre, &mut eng, &mut picks, &mut serve, &mut wt)?,
                 c => c[0].groups[g].run(rows, h, pre, &mut eng, &mut picks, &mut serve, &mut wt)?,

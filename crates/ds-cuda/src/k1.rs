@@ -69,13 +69,16 @@ impl WFmt {
 /// Most jobs one `gemv` call takes (DSC_MAX_JOBS).
 pub const MAX_JOBS: usize = 64;
 
-/// Names of the GEMV thread mappings (index = variant id).
-pub const GEMV_VARIANTS: [&str; 9] = ["lane8 R1", "lane8 R2", "lane8 R4", "lane16 R1", "lane16 R2", "lane16 R4", "staged R1", "staged R2", "staged R4"];
-/// The same for Q5_K and Q4_K, which have no staged one.
-const QK_VARIANTS: [&str; 9] = ["lane8 R1", "lane8 R2", "lane8 R4", "lane16 R1", "lane16 R2", "lane16 R4", "ahead R1", "ahead R2", "ahead R4"];
-
+/// Names of the GEMV thread mappings of a format (index = variant id).
+pub fn gemv_variants(f: WFmt) -> &'static [&'static str] {
+    if matches!(f, WFmt::Q4K | WFmt::Q5K) {
+        &["lane8 R1", "lane8 R2", "lane8 R4", "lane16 R1", "lane16 R2", "lane16 R4", "ahead R1", "ahead R2", "ahead R4", "tensor"]
+    } else {
+        &["lane8 R1", "lane8 R2", "lane8 R4", "lane16 R1", "lane16 R2", "lane16 R4", "staged R1", "staged R2", "staged R4"]
+    }
+}
 pub fn gemv_variant_name(f: WFmt, v: usize) -> &'static str {
-    if matches!(f, WFmt::Q4K | WFmt::Q5K) { QK_VARIANTS[v] } else { GEMV_VARIANTS[v] }
+    gemv_variants(f)[v]
 }
 
 /// VRAM buffer (freed on drop).

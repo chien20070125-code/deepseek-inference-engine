@@ -129,6 +129,8 @@ pub struct Sub {
     pub read: f32,
     /// The experts of a bulk read take its rows in 8 bits ([`crate::read_moe::MoeCfg::q8`]), as the CPU does; else in fp16, or f32 for a few rows.
     pub bytes: bool,
+    /// The experts of a window are read once each for all its rows, which they take in 16 bits (kernels/xs.cu); else once for every row that wants them, which has f32.
+    pub once: bool,
 }
 
 #[repr(C)]
@@ -251,11 +253,11 @@ extern "C" {
     fn dss_destroy(st: *mut c_void) -> i32;
     fn dss_host(st: *mut c_void, out: *mut *mut Host, bytes: *mut u64) -> i32;
     fn dss_set_table(st: *mut c_void, bases: *const *const c_void) -> i32;
-    fn dss_prepare(st: *mut c_void, t: i32, cap: i32, ms: *mut f64) -> i32;
-    fn dss_launch(st: *mut c_void, t: i32, cap: i32) -> i32;
+    fn dss_prepare(st: *mut c_void, t: i32, cap: i32, once: i32, ms: *mut f64) -> i32;
+    fn dss_launch(st: *mut c_void, t: i32, cap: i32, once: i32) -> i32;
     fn dss_sync(st: *mut c_void) -> i32;
     fn dss_n_graphs(st: *mut c_void) -> i32;
-    fn dss_time(st: *mut c_void, other: *mut c_void, devices: *const i32, t: i32, cap: i32, repeats: i32, out_ms: *mut f64) -> i32;
+    fn dss_time(st: *mut c_void, other: *mut c_void, devices: *const i32, t: i32, cap: i32, once: i32, repeats: i32, out_ms: *mut f64) -> i32;
     fn dss_mover_create(bytes: u64, out: *mut *mut c_void) -> i32;
     fn dss_mover_destroy(m: *mut c_void) -> i32;
     fn dss_mover_buf(m: *mut c_void) -> *mut u8;
@@ -334,6 +336,8 @@ pub trait Serve {
     }
     /// Write the weighted sums of the missing experts of every row into `y` (t x 5120). Only those of rows that lack one are read.
     fn compute(&mut self, m: Miss, y: &mut [f32]) -> Result<(), String>;
+    /// The graph goes on with what [`compute`](Self::compute) has left.
+    fn answered(&mut self) {}
     /// Called every microsecond or so while the GPU has nothing to ask. What it does for long, the window may have to wait for.
     fn idle(&mut self) {}
 }
@@ -622,7 +626,7 @@ impl StageGpu {
     pub fn prepare(&mut self, t: usize, cap: usize) -> Result<f64, String> {
         let mut ms = 0.0;
         // SAFETY: plain call on the live object.
-        check(unsafe { dss_prepare(self.st, t as i32, cap as i32, &mut ms) }).map_err(|e| e.to_string())?;
+        check(unsafe { dss_prepare(self.st, t as i32, cap as i32, self.sub.once as i32, &mut ms) }).map_err(|e| e.to_string())?;
         Ok(ms)
     }
 
@@ -857,7 +861,7 @@ impl StageGpu {
             set_device(self.device)?;
         }
         // SAFETY: the input block is complete.
-        check(unsafe { dss_launch(self.st, rows.len() as i32, cap) }).map_err(|e| e.to_string())
+        check(unsafe { dss_launch(self.st, rows.len() as i32, cap, self.sub.once as i32) }).map_err(|e| e.to_string())
     }
 
     /// Answer the requests of the running window and wait for its end.
@@ -933,6 +937,7 @@ impl StageGpu {
                 fence(SeqCst);
                 (&raw mut (*self.host).rep[l].seq).write_volatile(self.seq);
             }
+            serve.answered();
             time.host += t2.elapsed().as_secs_f64();
         }
         let t1 = Instant::now();
@@ -1026,7 +1031,7 @@ impl StageGpu {
         let mut ms = 0.0;
         let (st, devices) = other.map_or((std::ptr::null_mut(), [self.device; 2]), |o| (o.st, [self.device, o.device]));
         // SAFETY: plain call on live objects.
-        let r = check(unsafe { dss_time(self.st, st, devices.as_ptr(), rows.len() as i32, cap, repeats as i32, &mut ms) }).map_err(|e| e.to_string());
+        let r = check(unsafe { dss_time(self.st, st, devices.as_ptr(), rows.len() as i32, cap, self.sub.once as i32, repeats as i32, &mut ms) }).map_err(|e| e.to_string());
         if let (Err(_), Some(p)) = (&r, &self.pair) {
             p.clear();
         }
