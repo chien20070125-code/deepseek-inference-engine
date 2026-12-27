@@ -125,7 +125,27 @@ These **change the answers**. All are off unless you give them:
 
 ## Measured speed
 
-The author's own measurements on the hardware above, both PCs over Thunderbolt, nothing else running. Yours will differ.
+The author's own measurements on the hardware above, both PCs over Thunderbolt, version 0.0.4 unless another is named. Yours will differ.
+
+### At real work
+
+What the author uses it for: DeepSeek Harness (an agent that reads and changes files and runs commands), highest thinking level, long conversations of thinking, code and tool calls.
+
+| | both PCs |
+|---|---:|
+| **writing, average of 811 replies** | **229 tok/s** |
+| 150,000 to 300,000 tokens in the conversation | 223 tok/s |
+| 300,000 to 600,000 tokens | 233 tok/s |
+| two jobs at once, each (test) | about 190 tok/s |
+| first token of the next step | about 0.4 s |
+
+The first three rows and the last come from the engine's log of everyday use: two long jobs, 680,000 tokens written, replies that ran beside another one left out. Averages are over all tokens, thinking included; 80 % of the replies lie between 197 and 314 tok/s. The first token is the median of the steps with fewer than 3,000 new tokens, which are 87 % of them.
+
+In a test of 12 jobs (firmware, power electronics, bug hunting, a web page, documents), each done once and checked by a program written beforehand, all 12 were solved: 279 s and 47,500 tokens a job on average, two jobs at once. One job at a time wrote 227 to 241 tok/s.
+
+With other programs on the graphics card (recording the screen, a game) it is slower, about 20 % in one case seen.
+
+### Questions and answers
 
 Writing, tokens a second. Averages of 16 to 24 replies of 300 tokens each (12 behind a long conversation), sampled at temperature 1, with
 `--draft --draft-temp 0.8 --route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --read-bytes --dense` (some of these change answers, see above):
@@ -143,7 +163,9 @@ These are the speeds of version 0.0.4 (with `--draft-changes`, see "The author's
 With the two commands under "Run", which use no option that changes answers, version 0.0.4 writes (4 to 8 replies each): Chinese 161 tok/s, English 143 tok/s,
 code 173 tok/s.
 
-Reading a prompt (prefill), with the options of the writing table, ordinary text that was never read before. Averages of 3 to 5 runs of version 0.0.2 (0.0.4 reads 33,000 tokens at 5,400 tok/s, 217,000 and 426,000 at 6,900 to 7,000):
+### Prefill
+
+Reading a prompt, with the options of the writing table, ordinary text that was never read before. Averages of 3 to 5 runs of version 0.0.2 (0.0.4 reads 33,000 tokens at 5,400 tok/s, 217,000 and 426,000 at 6,900 to 7,000):
 
 | new tokens | speed | time |
 |---|---|---|
@@ -153,25 +175,11 @@ Reading a prompt (prefill), with the options of the writing table, ordinary text
 | 110,000 | 6,900 tok/s | 15.8 s |
 | 1,004,000 (one run, an earlier version, without `--read-bytes`) | 5,400 tok/s | 185 s |
 
+In everyday use: 10,000 to 40,000 new tokens at about 5,500 tok/s, more than that at about 7,000 tok/s.
+
 After a restart, the next turn of a conversation of 24,000 tokens has its first token after 0.27 s (from the second PC's disk).
 
 With `--route-sub 0.8 --miss-skip 0.16 --read-sub 0.08 --dense`, 400 questions of MMLU-Pro came out 85.5 % right (thinking on, one run, an earlier version). Version 0.0.4 with `--route-sub`, `--miss-skip` and its new kernels against the same without them: no measurable difference in the likelihood of 37,000 tokens of text (-0.002 +- 0.002 nats a token; Chinese, English and code alike).
-
-### At real work
-
-The model does whole jobs through DeepSeek Harness (an agent that reads and changes files and runs commands): firmware, power electronics, bug hunting, a web page, documents. Highest thinking level, the hardware above, version 0.0.4.
-
-| | both PCs |
-|---|---:|
-| one job at a time, 64,000 to 128,000 tokens in the conversation | 241 tok/s |
-| one job at a time, 128,000 to 256,000 tokens | 240 tok/s |
-| one job at a time, 256,000 to 310,000 tokens | 227 tok/s |
-| two jobs at once, each | about 190 tok/s |
-| first token of the next step (behind 64,000 tokens and more, median) | about 0.3 s |
-| 12 jobs, two at once: average time and length of one | 279 s, 47,500 tokens |
-| 12 jobs: solved | 12 |
-
-Speeds are those of writing, thinking included. Each job was done once and checked by a program written beforehand. Nothing was recording the screen and no game was running; with other programs on the graphics card it is slower, about 20 % in one case seen.
 
 ### On less hardware
 
